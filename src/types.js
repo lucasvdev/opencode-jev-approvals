@@ -22,7 +22,18 @@
 /**
  * @typedef {object} PluginContext
  * @property {PermissionApi} [permission]
+ * @property {{ context?: (request: { sessionID: string }) => Promise<unknown> }} [session]
  * @property {Record<string, unknown>} [options]
+ */
+
+/**
+ * @typedef {object} SessionContext
+ * @property {string} objective
+ * @property {string} intent
+ * @property {"dev" | "staging" | "prod"} environment
+ * @property {number} confidence
+ * @property {number} version
+ * @property {string} updatedAt
  */
 
 /**
@@ -32,10 +43,20 @@
  */
 
 /**
+ * @typedef {object} OperationRequest
+ * @property {string} [sessionID]
+ * @property {string} action
+ * @property {string[]} resources
+ * @property {Record<string, unknown>} [metadata]
+ * @property {string} [environment]  // "dev" | "staging" | "prod" | "unknown"
+ */
+
+/**
  * @typedef {object} CachedDecision
  * @property {PermissionEffect} effect
  * @property {string | null} kind
  * @property {number} score
+ * @property {string} [message]
  */
 
 /**
@@ -47,9 +68,13 @@
  * @property {number} threshold
  * @property {number} timeoutMs
  * @property {number} cacheTtlMs
+ * @property {number} contextTtlMs
+ * @property {number} contextMinMessages
+ * @property {number} contextConfidence
  * @property {Set<string>} actions
  * @property {boolean} debug
  * @property {boolean} readonly
+ * @property {"dev" | "staging" | "prod" | "unknown"} environment
  */
 
 export {};

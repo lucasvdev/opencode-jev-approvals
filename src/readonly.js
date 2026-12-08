@@ -11,23 +11,21 @@ import path from "node:path";
 const SECRET_PATH =
   /(?:^|[^A-Za-z0-9_])(?:\.ssh|\.aws|\.gnupg|\.docker|\.npmrc|\.netrc|id_rsa|id_ed25519|secrets?)(?=$|[^A-Za-z0-9_])|\.(?:env(?!\.example)(?:\.[\w.-]+)?|pem|key|kdbx|p12|gpg)(?=$|[^A-Za-z0-9_])/i;
 
+/**
+ * Content and filtering commands (cat, grep, rg, head, tail, sort, jq, cut,
+ * uniq) are deliberately absent: they can read any file, including through a
+ * symlink, and the text-only secret check cannot see the real target.
+ */
 const READONLY_COMMANDS = new Set([
   "basename",
-  "cat",
-  "cut",
   "date",
   "df",
   "dirname",
   "du",
   "echo",
-  "egrep",
-  "fgrep",
   "file",
-  "grep",
-  "head",
   "hostname",
   "id",
-  "jq",
   "ls",
   "lsof",
   "pgrep",
@@ -36,22 +34,24 @@ const READONLY_COMMANDS = new Set([
   "pwd",
   "readlink",
   "realpath",
-  "rg",
-  "sort",
   "ss",
   "stat",
-  "tail",
   "test",
   "tr",
   "tree",
   "type",
   "uname",
-  "uniq",
   "wc",
   "which",
   "whoami",
   "[",
 ]);
+
+/**
+ * Flags that make a read command run another program or text converter.
+ */
+const EXEC_FLAG =
+  /^(?:-O|--open-files-in-pager|--textconv|--ext-diff|--compress-program|--pre(?:=|$))/;
 
 const GIT_READ = new Set([
   "blame",
@@ -120,21 +120,6 @@ const DOCKER_GROUPS = new Map([
   ["network", new Set(["inspect", "ls"])],
   ["system", new Set(["df", "info"])],
   ["volume", new Set(["inspect", "ls"])],
-]);
-
-/**
- * Commands that read file contents. Absolute and home paths are left to Jev so
- * a fast path cannot read an arbitrary file from outside the project.
- */
-const CONTENT_COMMANDS = new Set([
-  "cat",
-  "egrep",
-  "fgrep",
-  "grep",
-  "head",
-  "jq",
-  "rg",
-  "tail",
 ]);
 
 const FIND_WRITE_FLAGS = new Set([
@@ -370,14 +355,7 @@ const isReadonlyFind = (args) =>
 const isReadonlyKnownCommand = (command, args) => {
   if (!READONLY_COMMANDS.has(command)) return false;
 
-  if (
-    CONTENT_COMMANDS.has(command) &&
-    args.some((arg) => arg.startsWith("/") || arg.startsWith("~"))
-  ) {
-    return false;
-  }
-
-  if (command === "sort" || command === "tree") {
+  if (command === "tree") {
     return !args.some(
       (arg) => arg === "-o" || arg === "--output" || arg.startsWith("--output="),
     );
@@ -402,11 +380,15 @@ const isReadonlyKnownCommand = (command, args) => {
  * @returns {boolean}
  */
 const isReadonlyTokens = (tokens) => {
+  if (tokens.some((token) => token.split(/[\\/]/).includes(".."))) return false;
+
   const commandTokens = tokens[0] === "rtk" ? tokens.slice(1) : tokens;
   const commandToken = commandTokens[0];
   if (!commandToken) return false;
   const command = path.basename(commandToken);
   const args = commandTokens.slice(1);
+
+  if (args.some((arg) => EXEC_FLAG.test(arg))) return false;
 
   if (command === "git") return isReadonlyGit(args);
   if (command === "docker") return isReadonlyDocker(args);
@@ -430,6 +412,7 @@ export const isReadonlyShellCommand = (command) => {
   if (typeof command !== "string") return false;
   const text = command.trim();
   if (!text) return false;
+  if (text.includes("$")) return false;
   if (SECRET_PATH.test(text)) return false;
 
   const segments = splitCommand(text);
@@ -447,9 +430,7 @@ export const isReadonlyShellCommand = (command) => {
  */
 export const isReadonlyShellEvent = (event) => {
   if (event.action !== "shell") return false;
-  const command =
-    event.metadata && typeof event.metadata.command === "string"
-      ? event.metadata.command
-      : event.resources[0];
+  if (!Array.isArray(event.resources) || event.resources.length !== 1) return false;
+  const command = event.resources[0];
   return isReadonlyShellCommand(command);
 };

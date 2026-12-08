@@ -51,6 +51,51 @@ test("registers the evaluate hook with a configured handler", async () => {
   assert.equal(registered.value, handler);
 });
 
+test("wires the session context manager into the decision core", async () => {
+  let handlerInput = null;
+  let managerInput = null;
+  const manager = { get: async () => null };
+  const session = { context: async () => ({ messages: [] }) };
+  const plugin = createPlugin({
+    resolveConfig: async () =>
+      makeConfig({
+        contextTtlMs: 120000,
+        contextMinMessages: 3,
+        contextConfidence: 0.7,
+      }),
+    createJevClient: () => ({ ask: async () => ({ score: 0, kind: null }) }),
+    createCache: () => ({ get: () => undefined, set: () => {} }),
+    loadPolicy: async () => ({
+      policy: { version: "1", intentions: [], environments: {} },
+      source: "file",
+      error: null,
+    }),
+    createAuditSink: () => ({ record: async () => true }),
+    createJevClassifier: () => ({ classify: async () => ({}) }),
+    createContextProvider: () => ({ extract: async () => ({}) }),
+    createContextManager: (input) => {
+      managerInput = input;
+      return manager;
+    },
+    createPermissionHandler: (input) => {
+      handlerInput = input;
+      return async () => {};
+    },
+    logger: makeLogger(),
+  });
+
+  await plugin.setup({
+    permission: { hook: async () => {} },
+    session,
+  });
+
+  assert.equal(handlerInput.contextManager, manager);
+  assert.equal(managerInput.session, session);
+  assert.equal(managerInput.ttlMs, 120000);
+  assert.equal(managerInput.minNewMessages, 3);
+  assert.equal(managerInput.confidenceThreshold, 0.7);
+});
+
 test("does not register a hook when no Jev key is available", async () => {
   const logger = makeLogger();
   let registered = false;

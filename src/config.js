@@ -7,12 +7,17 @@ export const DEFAULT_MODEL = "jev-1.14";
 export const DEFAULT_THRESHOLD = 0.6;
 export const DEFAULT_TIMEOUT_MS = 8000;
 export const DEFAULT_CACHE_TTL_MS = 300000;
+export const DEFAULT_CONTEXT_TTL_MS = 300000;
+export const DEFAULT_CONTEXT_MIN_MESSAGES = 6;
+export const DEFAULT_CONTEXT_CONFIDENCE = 0.6;
 export const DEFAULT_ACTIONS = Object.freeze([
   "shell",
   "edit",
   "webfetch",
   "external_directory",
 ]);
+
+export const ENVIRONMENTS = Object.freeze(["dev", "staging", "prod"]);
 
 const KEY_ENV_NAMES = ["OPENCODE_GO_API_KEY", "TYPESAFE_API_KEY"];
 
@@ -70,6 +75,15 @@ const nonEmptyString = (value) => {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+/**
+ * @param {unknown} value
+ * @returns {"dev" | "staging" | "prod" | "unknown"}
+ */
+const environmentValue = (value) => {
+  const environment = nonEmptyString(value)?.toLowerCase();
+  return ENVIRONMENTS.includes(environment) ? environment : "unknown";
 };
 
 /**
@@ -200,8 +214,25 @@ export const resolveConfig = async ({
     options.actions ?? env.JEV_ACTIONS,
     DEFAULT_ACTIONS,
   );
+  const contextTtlMs = positiveInteger(
+    options.contextTtlMs ?? env.JEV_CONTEXT_TTL_MS,
+    DEFAULT_CONTEXT_TTL_MS,
+  );
+  const contextMinMessages = positiveInteger(
+    options.contextMinMessages ?? env.JEV_CONTEXT_MIN_MESSAGES,
+    DEFAULT_CONTEXT_MIN_MESSAGES,
+  );
+  const contextConfidence = numberInRange(
+    options.contextConfidence ?? env.JEV_CONTEXT_MIN_CONFIDENCE,
+    DEFAULT_CONTEXT_CONFIDENCE,
+    0,
+    1,
+  );
   const debug = booleanValue(options.debug ?? env.JEV_DEBUG, false);
   const readonly = booleanValue(options.readonly ?? env.JEV_READONLY, true);
+  const environment = environmentValue(
+    options.environment ?? env.JEV_ENVIRONMENT,
+  );
 
   return {
     endpoint,
@@ -211,8 +242,12 @@ export const resolveConfig = async ({
     threshold,
     timeoutMs,
     cacheTtlMs,
+    contextTtlMs,
+    contextMinMessages,
+    contextConfidence,
     actions: new Set(actions),
     debug,
     readonly,
+    environment,
   };
 };

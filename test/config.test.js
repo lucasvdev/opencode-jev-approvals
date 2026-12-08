@@ -31,8 +31,12 @@ test("uses defaults when nothing is configured", async () => {
   assert.equal(config.keySource, null);
   assert.equal(config.timeoutMs, 8000);
   assert.equal(config.cacheTtlMs, 300000);
+  assert.equal(config.contextTtlMs, 300000);
+  assert.equal(config.contextMinMessages, 6);
+  assert.equal(config.contextConfidence, 0.6);
   assert.equal(config.debug, false);
   assert.equal(config.readonly, true);
+  assert.equal(config.environment, "unknown");
   assert.deepEqual([...config.actions].sort(), [
     "edit",
     "external_directory",
@@ -98,6 +102,64 @@ test("environment supplies key, endpoint and comma-separated actions", async () 
   assert.equal(config.threshold, 0.7);
   assert.deepEqual([...config.actions], ["shell", "edit"]);
   assert.equal(config.debug, true);
+});
+
+test("environment is explicit: option wins, unknown otherwise", async () => {
+  const fromOption = await resolveConfig({
+    options: { environment: "prod" },
+    env: { JEV_ENVIRONMENT: "dev" },
+    keyFile: "/nonexistent/key.json",
+    readFileImpl: missingFile,
+  });
+  assert.equal(fromOption.environment, "prod");
+
+  const fromEnv = await resolveConfig({
+    options: {},
+    env: { JEV_ENVIRONMENT: "staging" },
+    keyFile: "/nonexistent/key.json",
+    readFileImpl: missingFile,
+  });
+  assert.equal(fromEnv.environment, "staging");
+
+  const invalid = await resolveConfig({
+    options: { environment: "production" },
+    env: {},
+    keyFile: "/nonexistent/key.json",
+    readFileImpl: missingFile,
+  });
+  assert.equal(invalid.environment, "unknown");
+});
+
+test("session context settings are configurable and bounded", async () => {
+  const config = await resolveConfig({
+    options: {},
+    env: {
+      JEV_CONTEXT_TTL_MS: "120000",
+      JEV_CONTEXT_MIN_MESSAGES: "3",
+      JEV_CONTEXT_MIN_CONFIDENCE: "0.75",
+    },
+    keyFile: "/nonexistent/key.json",
+    readFileImpl: missingFile,
+  });
+
+  assert.equal(config.contextTtlMs, 120000);
+  assert.equal(config.contextMinMessages, 3);
+  assert.equal(config.contextConfidence, 0.75);
+
+  const invalid = await resolveConfig({
+    options: {
+      contextTtlMs: 0,
+      contextMinMessages: -1,
+      contextConfidence: 2,
+    },
+    env: {},
+    keyFile: "/nonexistent/key.json",
+    readFileImpl: missingFile,
+  });
+
+  assert.equal(invalid.contextTtlMs, 300000);
+  assert.equal(invalid.contextMinMessages, 6);
+  assert.equal(invalid.contextConfidence, 0.6);
 });
 
 test("OpenChamber key file fills endpoint, model and key", async () => {

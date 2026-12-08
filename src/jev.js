@@ -134,52 +134,64 @@ export const createJevClient = ({
   if (!endpoint) throw new JevError("A Jev endpoint is required", { code: "config" });
   if (!model) throw new JevError("A Jev model is required", { code: "config" });
 
+  /**
+   * One HTTP exchange. Shared by the permission question and the decision
+   * classifier so the transport is written once.
+   *
+   * @param {Record<string, unknown>} body
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  const request = async (body, { signal } = {}) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const requestSignal = signal
+      ? typeof AbortSignal.any === "function"
+        ? AbortSignal.any([signal, timeoutSignal])
+        : timeoutSignal
+      : timeoutSignal;
+
+    let response;
+    try {
+      response = await fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+          "user-agent": userAgent,
+          "x-opencode-client": "openchamber",
+        },
+        body: JSON.stringify(body),
+        signal: requestSignal,
+      });
+    } catch (error) {
+      if (timeoutSignal.aborted) {
+        throw new JevError("Jev did not answer in time", {
+          cause: error,
+          code: "timeout",
+        });
+      }
+      throw new JevError("Jev request failed", { cause: error, code: "network" });
+    }
+
+    if (!response.ok) throw new JevHttpError(response.status);
+
+    try {
+      return await response.json();
+    } catch (error) {
+      throw new JevResponseError(`Jev returned invalid JSON: ${String(error)}`);
+    }
+  };
+
   return {
+    request,
+
     /**
      * @param {import("./types.js").PermissionEvent} event
      * @param {{ signal?: AbortSignal }} [options]
      * @returns {Promise<import("./types.js").JevVerdict>}
      */
-    async ask(event, { signal } = {}) {
-      const body = buildPermissionRequest(event, model);
-      const timeoutSignal = AbortSignal.timeout(timeoutMs);
-      const requestSignal = signal
-        ? typeof AbortSignal.any === "function"
-          ? AbortSignal.any([signal, timeoutSignal])
-          : timeoutSignal
-        : timeoutSignal;
-
-      let response;
-      try {
-        response = await fetchImpl(endpoint, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${apiKey}`,
-            "content-type": "application/json",
-            "user-agent": userAgent,
-            "x-opencode-client": "openchamber",
-          },
-          body: JSON.stringify(body),
-          signal: requestSignal,
-        });
-      } catch (error) {
-        if (timeoutSignal.aborted) {
-          throw new JevError("Jev did not answer in time", {
-            cause: error,
-            code: "timeout",
-          });
-        }
-        throw new JevError("Jev request failed", { cause: error, code: "network" });
-      }
-
-      if (!response.ok) throw new JevHttpError(response.status);
-
-      let payload;
-      try {
-        payload = await response.json();
-      } catch (error) {
-        throw new JevResponseError(`Jev returned invalid JSON: ${String(error)}`);
-      }
+    async ask(event, options) {
+      const payload = await request(buildPermissionRequest(event, model), options);
       return parseVerdict(payload);
     },
   };

@@ -17,12 +17,6 @@ test("allows ordinary inspection commands", () => {
     "git stash list",
     "git worktree list",
     "ls -la src",
-    "grep -R foo src",
-    "rg -n TODO src",
-    "head -20 README.md",
-    "tail -f log.txt",
-    "cat package.json",
-    "cat .env.example",
     "wc -l src/*.js",
     "find . -name '*.js'",
     "docker ps",
@@ -32,8 +26,6 @@ test("allows ordinary inspection commands", () => {
     "npm ls",
     "node --version",
     "python3 --version",
-    "sort -u file.txt",
-    "jq '.name' package.json",
   ]) {
     assert.equal(isReadonlyShellCommand(command), true, command);
   }
@@ -42,7 +34,7 @@ test("allows ordinary inspection commands", () => {
 test("allows pipes and boolean chains of read-only segments", () => {
   assert.equal(
     isReadonlyShellCommand(
-      "rtk grep -o 'permission\\.hook' src/index.js | head -20",
+      "rtk ls src | wc -l",
     ),
     true,
   );
@@ -92,6 +84,25 @@ test("rejects command substitution and subshells", () => {
     "(git status)",
     "true & rm -rf build",
     "echo $((1+1))",
+    "echo $OPENCODE_GO_API_KEY",
+    "cat $HOME/.config/openchamber/classifier-endpoint.json",
+  ]) {
+    assert.equal(isReadonlyShellCommand(command), false, command);
+  }
+});
+
+test("rejects the reviewed read-only bypasses", () => {
+  for (const command of [
+    "grep -r API_KEY .",
+    "cat ../../etc/shadow",
+    "git grep -O'rm -rf build' TODO",
+    "git grep --textconv TODO",
+    "git diff --ext-diff",
+    "rg --pre sh TODO .",
+    "sort -S 1 --compress-program=/bin/sh f",
+    "cat lien",
+    "head -1 lien",
+    "sort lien",
   ]) {
     assert.equal(isReadonlyShellCommand(command), false, command);
   }
@@ -115,7 +126,7 @@ test("keeps secret paths out of the fast path", () => {
   }
 });
 
-test("uses metadata.command when present, else the first resource", () => {
+test("uses only a single resource, never metadata", () => {
   assert.equal(
     isReadonlyShellEvent({
       action: "shell",
@@ -124,6 +135,24 @@ test("uses metadata.command when present, else the first resource", () => {
       effect: "ask",
     }),
     true,
+  );
+  assert.equal(
+    isReadonlyShellEvent({
+      action: "shell",
+      resources: ["rm -rf /"],
+      metadata: { command: "git status" },
+      effect: "ask",
+    }),
+    false,
+  );
+  assert.equal(
+    isReadonlyShellEvent({
+      action: "shell",
+      resources: ["git status", "git status"],
+      metadata: { command: "git status" },
+      effect: "ask",
+    }),
+    false,
   );
   assert.equal(
     isReadonlyShellEvent({

@@ -22,16 +22,25 @@ export const stableStringify = (value) => {
 };
 
 /**
+ * A cached decision is bound to the policy, environment and model that
+ * produced it: any change yields a different key, so a stale ALLOW can never
+ * survive a hardening of the policy or a move to another environment.
+ *
  * @param {import("./types.js").PermissionEvent} event
+ * @param {{ environment?: string, policyVersion?: string, modelVersion?: string, contextVersion?: number | null }} [context]
  * @returns {string}
  */
-export const permissionCacheKey = (event) =>
+export const permissionCacheKey = (event, context = {}) =>
   createHash("sha256")
     .update(
       stableStringify({
         action: event.action,
         resources: event.resources,
         metadata: event.metadata ?? null,
+        environment: context.environment ?? "unknown",
+        policyVersion: context.policyVersion ?? "unknown",
+        modelVersion: context.modelVersion ?? "unknown",
+        contextVersion: context.contextVersion ?? null,
       }),
     )
     .digest("hex");

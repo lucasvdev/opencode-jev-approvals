@@ -30,6 +30,28 @@ test("permissionCacheKey changes with the command", () => {
   assert.notEqual(permissionCacheKey(first), permissionCacheKey(second));
 });
 
+test("permissionCacheKey changes with environment, policy and model version", () => {
+  const event = makeEvent();
+  const base = { environment: "dev", policyVersion: "1", modelVersion: "jev-1" };
+
+  assert.notEqual(
+    permissionCacheKey(event, base),
+    permissionCacheKey(event, { ...base, environment: "prod" }),
+  );
+  assert.notEqual(
+    permissionCacheKey(event, base),
+    permissionCacheKey(event, { ...base, policyVersion: "2" }),
+  );
+  assert.notEqual(
+    permissionCacheKey(event, base),
+    permissionCacheKey(event, { ...base, modelVersion: "jev-2" }),
+  );
+  assert.notEqual(
+    permissionCacheKey(event, { ...base, contextVersion: 1 }),
+    permissionCacheKey(event, { ...base, contextVersion: 2 }),
+  );
+});
+
 test("isReviewable only accepts ask events with resources and a configured action", () => {
   const actions = new Set(["shell", "edit"]);
 
