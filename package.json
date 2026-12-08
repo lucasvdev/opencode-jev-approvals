@@ -1,0 +1,17 @@
+{
+  "name": "opencode-jev-approvals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Jev-assisted permission approvals for OpenCode, with OpenCode saved-approval learning.",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "probe": "node scripts/probe.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
