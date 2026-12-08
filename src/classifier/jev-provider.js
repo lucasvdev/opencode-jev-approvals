@@ -67,7 +67,8 @@ export const createJevClassifier = ({
         timestamp: new Date(startedAt).toISOString(),
         session: request?.sessionID ?? null,
         action: request?.action ?? null,
-        environment: request?.environment ?? "unknown",
+        agent: request?.agent ?? null,
+        workspace: request?.workspace?.directory ?? null,
         model,
         request: body,
       };

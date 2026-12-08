@@ -29,6 +29,7 @@ export const describeReason = (reason) => {
  * @param {{ classify: (request: import("./types.js").OperationRequest) => Promise<unknown> } | undefined} input.classifier
  * @param {Set<string>} input.actions
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> } | undefined} [input.audit]
+ * @param {((sessionID: string | undefined) => Promise<import("./types.js").OperationWorkspace | null>) | undefined} [input.resolveWorkspace]
  * @param {string | null} [input.auditPath]
  * @param {string} [input.modelVersion]
  * @param {boolean} [input.debug]
@@ -39,6 +40,7 @@ export const createPermissionHandler = ({
   classifier,
   actions,
   audit,
+  resolveWorkspace,
   auditPath = null,
   modelVersion = "unknown",
   debug = false,
@@ -69,12 +71,23 @@ export const createPermissionHandler = ({
       if (!actions || !actions.has(event.action)) return;
       if (!Array.isArray(event.resources) || event.resources.length === 0) return;
 
+      let workspace = null;
+      if (typeof resolveWorkspace === "function") {
+        try {
+          workspace = await resolveWorkspace(event.sessionID);
+        } catch {
+          workspace = null;
+        }
+      }
+
       const result = await evaluateOperation(
         {
           sessionID: event.sessionID,
+          agent: event.agent,
           action: event.action,
           resources: event.resources,
           metadata: event.metadata,
+          workspace,
         },
         { classifier, audit, modelVersion },
       );

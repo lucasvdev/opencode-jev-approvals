@@ -11,10 +11,15 @@ import { validateClassification } from "../src/classifier/response-validator.js"
 
 const request = {
   sessionID: "ses_1",
+  agent: "build",
   action: "shell",
   resources: ["python3 scripts/build.py"],
   metadata: { command: "python3 scripts/build.py" },
-  environment: "dev",
+  workspace: {
+    directory: "/home/elva2940/project",
+    subpath: "api",
+    project: "proj_1",
+  },
 };
 
 test("prompt is versioned, enumerates answers and marks resources as untrusted", () => {
@@ -24,6 +29,8 @@ test("prompt is versioned, enumerates answers and marks resources as untrusted",
   assert.equal(body.state.prompt_version, PROMPT_VERSION);
   assert.deepEqual(body.state.operation.untrusted_resources.content, request.resources);
   assert.equal(body.state.operation.untrusted_resources.trust, "untrusted-data");
+  assert.equal(body.state.operation.agent, "build");
+  assert.deepEqual(body.state.operation.untrusted_workspace.content, request.workspace);
   assert.deepEqual(Object.keys(body.questions.decision.criteria), [
     "ALLOW",
     "SANDBOX",
@@ -115,7 +122,8 @@ test("classifier logs each call and answer for later learning", async () => {
   assert.equal(entry.type, "classifier_call");
   assert.equal(entry.session, "ses_1");
   assert.equal(entry.action, "shell");
-  assert.equal(entry.environment, "dev");
+  assert.equal(entry.agent, "build");
+  assert.equal(entry.workspace, "/home/elva2940/project");
   assert.equal(entry.model, "jev-1.14");
   assert.deepEqual(entry.classification, {
     decision: "ASK",

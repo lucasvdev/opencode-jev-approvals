@@ -140,8 +140,9 @@ docker compose run --rm test
 
 ## Limitations
 
-- The classifier sees `action`, `resources` and `metadata`, never the
-  conversation. A risky action that is fine in context can still ask.
+- The classifier sees `action`, `agent`, `resources`, `metadata` and the
+  session workspace, never the conversation. A risky action that is fine in
+  context can still ask.
 - A model label is not a proof: a destructive command misclassified `low` runs.
 - `confidence` is logged but does not gate the decision: only `deny`,
   `sandbox` and the risk level do.

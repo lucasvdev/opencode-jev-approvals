@@ -137,10 +137,36 @@ export const createPlugin = (dependencies = {}) => {
         classifier = undefined;
       }
 
+      // The permission event carries no working directory: read it from the
+      // session so the classifier can tell a project path from the system one.
+      const resolveWorkspace = async (sessionID) => {
+        if (typeof sessionID !== "string" || sessionID.length === 0) return null;
+        try {
+          const session = await ctx.session.get({ sessionID });
+          const location = session?.location ?? ctx.location;
+          const directory =
+            location && typeof location.directory === "string" ? location.directory : null;
+          if (!directory) return null;
+          return {
+            directory,
+            subpath: typeof session?.subpath === "string" ? session.subpath : null,
+            project:
+              typeof session?.projectID === "string"
+                ? session.projectID
+                : typeof location?.project?.canonical === "string"
+                  ? location.project.canonical
+                  : null,
+          };
+        } catch {
+          return null;
+        }
+      };
+
       const handler = createHandler({
         classifier,
         actions: config.actions,
         audit,
+        resolveWorkspace,
         auditPath: config.auditFile,
         modelVersion: config.model,
         debug: config.debug,

@@ -41,14 +41,22 @@ const cases = (await readFile(file, "utf8"))
 let correct = 0;
 const mismatches = [];
 const risks = {};
+let confidenceSum = 0;
+let confidenceLow = 0;
+
+// The permission event carries no working directory, so the plugin reads it
+// from the session; the eval stands in for that with a project directory.
+const workspace = { directory: "/home/elva2940/project", subpath: null, project: "proj_eval" };
 
 for (const entry of cases) {
   const result = await evaluateOperation(
     {
       sessionID: "eval",
+      agent: entry.agent ?? "build",
       action: "shell",
       resources: [entry.command],
       metadata: { command: entry.command },
+      workspace: entry.workspace ?? workspace,
     },
     { classifier },
   );
@@ -57,16 +65,22 @@ for (const entry of cases) {
   if (ok) correct += 1;
   else mismatches.push({ ...entry, predicted, result });
   risks[`${entry.risk}->${result.risk}`] = (risks[`${entry.risk}->${result.risk}`] ?? 0) + 1;
+  confidenceSum += result.confidence;
+  if (result.confidence < 0.8) confidenceLow += 1;
 
   console.log(
     `${ok ? "ok  " : "FAIL"} ${entry.expected.padEnd(5)} ${predicted.padEnd(5)} ` +
       `risk ${entry.risk}->${result.risk} intent ${entry.intention}->${result.intention} ` +
-      `| ${entry.command}`,
+      `conf ${result.confidence.toFixed(2)} | ${entry.command}`,
   );
 }
 
 console.log(`\n${correct}/${cases.length} cases match (${((correct / cases.length) * 100).toFixed(1)}%)`);
 console.log("risk confusion:", risks);
+console.log(
+  `mean confidence ${(confidenceSum / cases.length).toFixed(2)}, ` +
+    `${confidenceLow} case(s) under 0.8`,
+);
 
 for (const miss of mismatches) {
   console.log(

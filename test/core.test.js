@@ -125,6 +125,32 @@ test("permission handler applies every decision and the message keeps intent and
   assert.match(refused.message, /^Held · classifier · intent inspect · risk critical · classifier refuses/);
 });
 
+test("permission handler passes the real agent and workspace to the classifier", async () => {
+  let seen;
+  const handler = createPermissionHandler({
+    classifier: {
+      classify: async (request) => {
+        seen = request;
+        return classification();
+      },
+    },
+    actions: new Set(["shell"]),
+    resolveWorkspace: async () => ({ directory: "/project", subpath: "src", project: "p1" }),
+  });
+
+  const event = {
+    sessionID: "ses_1",
+    agent: "build",
+    action: "shell",
+    effect: "ask",
+    resources: ["ls"],
+  };
+  await handler(event);
+
+  assert.equal(seen.agent, "build");
+  assert.deepEqual(seen.workspace, { directory: "/project", subpath: "src", project: "p1" });
+});
+
 test("permission handler never rewrites allow/deny events nor reviews unknown actions", async () => {
   let calls = 0;
   const handler = createPermissionHandler({
