@@ -92,9 +92,15 @@ so the same key is reused without copying it into the plugin config.
 
 ## Rules file
 
-Read once at setup (restart to reload). Missing file = built-in rules. A broken
-file is logged and the built-in rules apply, so a typo can never allow
-everything.
+On the first run the plugin writes its shipped `rules.default.json` to
+`~/.config/opencode-jev-approvals/rules.json` (mode `0600`) when that file is
+absent. An existing file is never overwritten; delete it to get the shipped
+rules back on the next restart. The file is read once at setup (restart to
+reload). A broken file is logged and the built-in high/critical rules apply,
+so a typo can never allow everything.
+
+Shipped default: `critical` asks, and `high` asks for `delete_resource`,
+`deploy`, `system_change` and `read_secret`; any other `high` risk runs.
 
 ```json
 {

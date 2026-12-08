@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { decideByRules, DEFAULT_RULES, loadRules, parseRules } from "../src/rules.js";
+import {
+  decideByRules,
+  DEFAULT_RULES,
+  loadRules,
+  PACKAGED_RULES_FILE,
+  parseRules,
+  seedRulesFile,
+} from "../src/rules.js";
 
 const decide = (rules, intention, risk, confidence = 0.9) =>
   decideByRules(parseRules(rules), { intention, risk, confidence });
@@ -72,3 +82,33 @@ test("missing file keeps the built-in rules, broken file throws", async () => {
     /JSON/,
   );
 });
+
+test("shipped default asks on deletes and deploys, runs other high risks", async () => {
+  const rules = await loadRules(PACKAGED_RULES_FILE);
+  const decide = (intention, risk) => decideByRules(rules, { intention, risk, confidence: 0.9 });
+  assert.equal(decide("delete_resource", "high").decision, "ASK");
+  assert.equal(decide("deploy", "high").decision, "ASK");
+  assert.equal(decide("system_change", "high").decision, "ASK");
+  assert.equal(decide("read_secret", "high").decision, "ASK");
+  assert.equal(decide("git_write", "high").decision, "ALLOW");
+  assert.equal(decide("inspect", "low").decision, "ALLOW");
+});
+
+test("the shipped rules are seeded once and never overwritten", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "jev-rules-"));
+  const target = path.join(dir, "nested", "rules.json");
+  try {
+    assert.equal(await seedRulesFile(target), true);
+    assert.deepEqual(
+      JSON.parse(await readFile(target, "utf8")),
+      JSON.parse(await readFile(PACKAGED_RULES_FILE, "utf8")),
+    );
+    const mine = '{"default":"ask","rules":[]}';
+    await writeFile(target, mine);
+    assert.equal(await seedRulesFile(target), false);
+    assert.equal(await readFile(target, "utf8"), mine);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

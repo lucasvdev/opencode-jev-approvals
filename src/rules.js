@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** @typedef {"low" | "medium" | "high" | "critical"} Risk */
 /** @typedef {"allow" | "ask"} RuleAction */
@@ -123,4 +125,42 @@ export const decideByRules = (ruleSet, { intention, risk, confidence }) => {
     decision: action === "allow" ? "ALLOW" : "ASK",
     reason: rule ? `rule:${action}` : `rule:default_${action}`,
   };
+};
+
+/** Shipped rules, written to the config path on first run. */
+export const PACKAGED_RULES_FILE = fileURLToPath(
+  new URL("../rules.default.json", import.meta.url),
+);
+
+/**
+ * Write the shipped rules to `targetPath` when it is absent. Never overwrites
+ * an existing file, and refuses to copy a broken default. Returns whether the
+ * file was created.
+ *
+ * @param {string} targetPath
+ * @param {object} [io]
+ * @param {(filePath: string, encoding: "utf8") => Promise<string>} [io.readFileImpl]
+ * @param {(filePath: string, text: string, options: object) => Promise<void>} [io.writeFileImpl]
+ * @param {(dirPath: string, options: object) => Promise<unknown>} [io.mkdirImpl]
+ * @returns {Promise<boolean>}
+ */
+export const seedRulesFile = async (
+  targetPath,
+  { readFileImpl = readFile, writeFileImpl = writeFile, mkdirImpl = mkdir } = {},
+) => {
+  let text;
+  try {
+    text = await readFileImpl(PACKAGED_RULES_FILE, "utf8");
+  } catch {
+    return false;
+  }
+  parseRules(JSON.parse(text));
+  await mkdirImpl(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+  try {
+    await writeFileImpl(targetPath, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "EEXIST") return false;
+    throw error;
+  }
 };

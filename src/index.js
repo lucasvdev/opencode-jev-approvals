@@ -4,7 +4,7 @@ import { resolveConfig } from "./config.js";
 import { createFileSink } from "./debug.js";
 import { createPermissionHandler } from "./permission.js";
 import { createJevClient } from "./jev.js";
-import { DEFAULT_RULES, loadRules } from "./rules.js";
+import { DEFAULT_RULES, loadRules, seedRulesFile } from "./rules.js";
 
 export const PLUGIN_ID = "opencode-jev-approvals";
 const DEFAULT_DEBUG_FILE = "/tmp/opencode/jev-approvals.log";
@@ -147,6 +147,21 @@ export const createPlugin = (dependencies = {}) => {
           `[jev-approvals] rules file unreadable, keeping high/critical ask: ${message}`,
         );
         rules = DEFAULT_RULES;
+      }
+
+      // First run: drop the shipped rules where the user can edit them.
+      if (rules === DEFAULT_RULES) {
+        try {
+          if (await seedRulesFile(config.rulesFile)) {
+            rules = await loadRules(config.rulesFile);
+            pluginLogger.info("[jev-approvals] default rules written", {
+              rulesFile: config.rulesFile,
+            });
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          pluginLogger.warn(`[jev-approvals] could not write default rules: ${message}`);
+        }
       }
 
       // The permission event carries no working directory: read it from the
