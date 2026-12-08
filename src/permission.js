@@ -1,47 +1,111 @@
 import {
-  holdMessage,
+  decisionMessage,
   isReviewable,
   permissionCacheKey,
   decide,
 } from "./decision.js";
 import { evaluateOperation } from "./evaluate.js";
 import { evaluatePolicy } from "./policy/policy.js";
-import { isReadonlyShellEvent } from "./readonly.js";
+import { isReadonlyEvent } from "./readonly.js";
 
 const ENVIRONMENTS = new Set(["dev", "staging", "prod"]);
 
-const CORE_MESSAGES = {
-  ALLOW: null,
-  ASK: (reason) => `Held by policy · ${reason}`,
-  DENY: (reason) => `Denied by policy · ${reason}`,
-  SANDBOX: () =>
-    "Sandbox required but no isolation is available; confirmation required",
+/**
+ * Short policy label: the rule id alone is not readable in a prompt.
+ *
+ * @param {string} ruleId
+ * @param {string} environment
+ * @param {string} intention
+ * @param {string} risk
+ * @returns {string}
+ */
+const policyLabel = (ruleId, environment, intention, risk) => {
+  if (ruleId.startsWith("policy_deny:")) {
+    return `${environment} denies ${ruleId.slice("policy_deny:".length)}`;
+  }
+  if (ruleId.startsWith("policy_ask:")) {
+    return `${environment} holds ${ruleId.slice("policy_ask:".length)}`;
+  }
+  if (ruleId === "unknown_operation") {
+    return `${environment} has no rule for ${intention}`;
+  }
+  if (ruleId === "unknown_environment") return `env ${environment} unknown`;
+  if (ruleId.startsWith("risk_above_")) {
+    return `risk ${risk} > ${ruleId.slice("risk_above_".length)}`;
+  }
+  if (ruleId === "allowed") return `intent ${intention}`;
+  return ruleId || "policy";
 };
 
-const NOT_AUDITED = "Decision not audited; confirmation required";
-
 /**
- * Map a decision core result onto the OpenCode permission event.
+ * Decision-core reason to (source, short reason). Covers every reason the
+ * evaluator produces plus the readonly fast path.
  *
- * @param {import("./types.js").PermissionEvent} event
- * @param {{ decision: string, reason: string }} result
+ * @param {Record<string, any>} result
+ * @param {string} environment
+ * @returns {{ source: string, reason: string }}
  */
-const applyCoreDecision = (event, result) => {
-  if (result.decision === "ALLOW") {
-    event.effect = "allow";
-    delete event.message;
-    return;
+const describeCore = (result, environment) => {
+  const reason = typeof result.reason === "string" ? result.reason : "";
+  const intention =
+    typeof result.intention === "string" ? result.intention : "unknown";
+  const risk = typeof result.risk === "string" ? result.risk : "unknown";
+  const ruleId = typeof result.policy?.ruleId === "string" ? result.policy.ruleId : "";
+
+  if (reason.startsWith("classifier_failure:")) {
+    return {
+      source: "classifier",
+      reason: `classifier failed: ${reason.slice("classifier_failure:".length)}`,
+    };
   }
-  if (result.decision === "DENY") {
-    event.effect = "deny";
-    event.message = CORE_MESSAGES.DENY(result.reason);
-    return;
+  if (reason.startsWith("safety_floor:")) {
+    return {
+      source: "classifier",
+      reason: `safety floor: ${reason.slice("safety_floor:".length)}`,
+    };
   }
-  event.effect = "ask";
-  event.message =
-    result.decision === "SANDBOX"
-      ? CORE_MESSAGES.SANDBOX()
-      : CORE_MESSAGES.ASK(result.reason);
+  if (reason === "low_confidence") {
+    return {
+      source: "classifier",
+      reason: `confidence ${Number(result.confidence ?? 0).toFixed(2)} < 0.60`,
+    };
+  }
+  if (reason === "non_shell") {
+    return { source: "classifier", reason: "non-shell action" };
+  }
+  if (reason.startsWith("risk_above_")) {
+    return {
+      source: "classifier",
+      reason: `risk ${risk} > ${reason.slice("risk_above_".length)}`,
+    };
+  }
+  if (result.decision === "SANDBOX") {
+    return { source: "classifier", reason: "sandbox required, no isolation" };
+  }
+  // A policy deny/ask wins the label even when the classifier agreed: the
+  // environment rule is what the user can change.
+  if (ruleId.startsWith("policy_deny:") || ruleId.startsWith("policy_ask:")) {
+    return {
+      source: "policy",
+      reason: policyLabel(ruleId, environment, intention, risk),
+    };
+  }
+  if (
+    reason.startsWith("policy:") ||
+    reason === "unknown_operation" ||
+    reason === "unknown_environment"
+  ) {
+    const id = ruleId || reason.replace(/^policy:/, "");
+    return {
+      source: "policy",
+      reason: policyLabel(id, environment, intention, risk),
+    };
+  }
+  if (reason.startsWith("classifier:")) {
+    return { source: "classifier", reason: `intent ${intention} · risk ${risk}` };
+  }
+  if (reason === "readonly") return { source: "readonly", reason: "readonly" };
+  return { source: "classifier", reason: reason || "held" };
 };
 
 /**
@@ -62,9 +126,11 @@ const applyCoreDecision = (event, result) => {
  * @param {{ classify: (request: import("./types.js").OperationRequest) => Promise<unknown> } | undefined} [input.classifier]
  * @param {Record<string, unknown>} [input.policy]
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> } | undefined} [input.audit]
+ * @param {string | null} [input.auditPath]
  * @param {string} [input.environment]
  * @param {string} [input.modelVersion]
  * @param {{ get: (sessionID: string) => Promise<unknown> } | undefined} [input.contextManager]
+ * @param {string[]} [input.readRoots] project cwd roots; [] means none known
  * @param {Pick<Console, "info" | "warn">} [input.logger]
  * @returns {(event: import("./types.js").PermissionEvent) => Promise<void>}
  */
@@ -78,13 +144,65 @@ export const createPermissionHandler = ({
   classifier,
   policy,
   audit,
+  auditPath = null,
   environment = "unknown",
   modelVersion = "unknown",
   contextManager,
+  readRoots,
   logger = console,
 }) => {
   const coreActive = Boolean(policy);
   const explicitEnvironment = ENVIRONMENTS.has(environment) ? environment : null;
+  const legacyEnvironment = explicitEnvironment ?? "unknown";
+
+  /**
+   * @param {Record<string, any>} result
+   * @param {string} decision
+   * @param {{ environment?: string, contextUnavailable?: boolean }} [meta]
+   * @param {string} [reasonOverride]
+   * @returns {string}
+   */
+  const coreMessage = (result, decision, meta = {}, reasonOverride) => {
+    const environment = meta.environment ?? "unknown";
+    const effect = decision === "DENY" ? "deny" : "ask";
+    // An unresolved context is the useful cause when the environment is still
+    // unknown: it explains both the environment and the hold.
+    if (meta.contextUnavailable && environment === "unknown") {
+      return decisionMessage({
+        effect,
+        source: "context",
+        reason: "unavailable",
+        environment,
+        auditPath,
+      });
+    }
+    const described = describeCore(result, environment);
+    return decisionMessage({
+      effect,
+      source: described.source,
+      reason: reasonOverride ?? described.reason,
+      environment,
+      auditPath,
+    });
+  };
+
+  /**
+   * Map a decision core result onto the OpenCode permission event.
+   *
+   * @param {import("./types.js").PermissionEvent} event
+   * @param {Record<string, any>} result
+   * @param {{ environment?: string, contextUnavailable?: boolean }} [meta]
+   * @param {string} [reasonOverride]
+   */
+  const applyCoreDecision = (event, result, meta, reasonOverride) => {
+    if (result.decision === "ALLOW") {
+      event.effect = "allow";
+      delete event.message;
+      return;
+    }
+    event.effect = result.decision === "DENY" ? "deny" : "ask";
+    event.message = coreMessage(result, result.decision, meta, reasonOverride);
+  };
 
   /**
    * Explicit environment wins and the context manager is not called. An
@@ -92,14 +210,18 @@ export const createPermissionHandler = ({
    * stays unknown and never authorizes.
    *
    * @param {import("./types.js").PermissionEvent} event
-   * @returns {Promise<{ environment: string, contextVersion: number | null }>}
+   * @returns {Promise<{ environment: string, contextVersion: number | null, contextUnavailable: boolean }>}
    */
   const resolveEnvironment = async (event) => {
     if (explicitEnvironment) {
-      return { environment: explicitEnvironment, contextVersion: null };
+      return {
+        environment: explicitEnvironment,
+        contextVersion: null,
+        contextUnavailable: false,
+      };
     }
     if (!contextManager || typeof contextManager.get !== "function") {
-      return { environment: "unknown", contextVersion: null };
+      return { environment: "unknown", contextVersion: null, contextUnavailable: false };
     }
     let context = null;
     try {
@@ -111,13 +233,15 @@ export const createPermissionHandler = ({
       context && typeof context === "object"
         ? /** @type {{ environment?: unknown, version?: unknown }} */ (context)
         : null;
+    const environment =
+      typeof inferred?.environment === "string" && ENVIRONMENTS.has(inferred.environment)
+        ? inferred.environment
+        : "unknown";
     return {
-      environment:
-        typeof inferred?.environment === "string" && ENVIRONMENTS.has(inferred.environment)
-          ? inferred.environment
-          : "unknown",
+      environment,
       contextVersion:
         typeof inferred?.version === "number" ? inferred.version : null,
+      contextUnavailable: environment === "unknown",
     };
   };
 
@@ -156,7 +280,18 @@ export const createPermissionHandler = ({
     if (cached.effect === "allow") {
       delete event.message;
     } else {
-      event.message = cached.message ?? holdMessage(cached.kind);
+      event.message =
+        cached.message ??
+        decisionMessage({
+          effect: cached.effect,
+          source: "threshold",
+          reason: cached.kind ?? undefined,
+          score: cached.score,
+          threshold,
+          environment: legacyEnvironment,
+          policy: false,
+          auditPath,
+        });
     }
   };
 
@@ -167,7 +302,7 @@ export const createPermissionHandler = ({
 
     // Read-only fast path, subject to the environment policy: a block that
     // denies (or does not allow) `inspect` disables the static allow.
-    if (readonly && isReadonlyShellEvent(event)) {
+    if (readonly && isReadonlyEvent(event, readRoots)) {
       const policyDecision = evaluatePolicy(policy, {
         environment: resolved.environment,
         intention: "inspect",
@@ -189,7 +324,7 @@ export const createPermissionHandler = ({
         });
         if (!written) {
           event.effect = "ask";
-          event.message = NOT_AUDITED;
+          event.message = coreMessage(result, "ASK", resolved, "not audited");
         }
         // Deliberately no cache.set: the fast path is not a cached decision.
         return;
@@ -214,11 +349,10 @@ export const createPermissionHandler = ({
       });
       // An audit failure never turns a DENY into ask; only ALLOW is withheld.
       if (!written && decision === "ALLOW") {
-        applyCoreDecision(event, { decision: "ASK", reason: cached.reason });
-        event.message = NOT_AUDITED;
+        applyCoreDecision(event, { ...cached, decision: "ASK" }, resolved, "not audited");
         return;
       }
-      applyCoreDecision(event, { decision, reason: cached.reason });
+      applyCoreDecision(event, { ...cached, decision }, resolved);
       return;
     }
 
@@ -240,12 +374,11 @@ export const createPermissionHandler = ({
     // Only an unaudited ALLOW falls back; a DENY stays a DENY.
     if (audit && !result.audit?.written && decision === "ALLOW") {
       decision = "ASK";
-      applyCoreDecision(event, { decision, reason: result.reason });
-      event.message = NOT_AUDITED;
+      applyCoreDecision(event, { ...result, decision }, resolved, "not audited");
       return;
     }
 
-    applyCoreDecision(event, { ...result, decision });
+    applyCoreDecision(event, { ...result, decision }, resolved);
 
     if (!audit || result.audit?.written) {
       cache.set(key, { ...result, decision });
@@ -274,7 +407,14 @@ export const createPermissionHandler = ({
       verdict = await client.ask(event);
     } catch {
       event.effect = "ask";
-      event.message = "Jev unavailable; confirmation required";
+      event.message = decisionMessage({
+        effect: "ask",
+        source: "threshold",
+        reason: "Jev unavailable",
+        environment: legacyEnvironment,
+        policy: false,
+        auditPath,
+      });
       return;
     }
 
@@ -283,7 +423,19 @@ export const createPermissionHandler = ({
       effect,
       kind: verdict.kind ?? null,
       score: verdict.score,
-      message: effect === "allow" ? undefined : holdMessage(verdict.kind ?? null),
+      message:
+        effect === "allow"
+          ? undefined
+          : decisionMessage({
+              effect,
+              source: "threshold",
+              reason: verdict.kind ?? undefined,
+              score: verdict.score,
+              threshold,
+              environment: legacyEnvironment,
+              policy: false,
+              auditPath,
+            }),
     };
     cache.set(key, entry);
     applyLegacyDecision(event, entry);
@@ -296,7 +448,7 @@ export const createPermissionHandler = ({
       if (coreActive) {
         await runCore(event);
       } else {
-        if (readonly && isReadonlyShellEvent(event)) {
+        if (readonly && isReadonlyEvent(event, readRoots)) {
           event.effect = "allow";
           delete event.message;
           return;
@@ -306,8 +458,21 @@ export const createPermissionHandler = ({
     } catch {
       event.effect = "ask";
       event.message = coreActive
-        ? "Jev decision failed; confirmation required"
-        : "Jev check failed; confirmation required";
+        ? decisionMessage({
+            effect: "ask",
+            source: "policy",
+            reason: "decision failed",
+            environment: legacyEnvironment,
+            auditPath,
+          })
+        : decisionMessage({
+            effect: "ask",
+            source: "threshold",
+            reason: "Jev check failed",
+            environment: legacyEnvironment,
+            policy: false,
+            auditPath,
+          });
     }
   };
 };

@@ -40,6 +40,7 @@ test("uses defaults when nothing is configured", async () => {
   assert.deepEqual([...config.actions].sort(), [
     "edit",
     "external_directory",
+    "read",
     "shell",
     "webfetch",
   ]);

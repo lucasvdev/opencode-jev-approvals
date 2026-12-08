@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+
+import { redact } from "./audit/audit.js";
 
 /**
  * JSON with object keys sorted recursively, so equivalent permission events
@@ -63,9 +67,68 @@ export const isReviewable = (event, actions) =>
  */
 export const decide = (score, threshold) => (score < threshold ? "allow" : "ask");
 
+export const MAX_DECISION_MESSAGE_LENGTH = 140;
+
+const SEPARATOR = " · ";
+
 /**
- * @param {string | null} kind
+ * Home-relative paths keep the audit hint short enough to fit.
+ *
+ * @param {string} value
  * @returns {string}
  */
-export const holdMessage = (kind) =>
-  kind ? `Held by Jev · ${kind}` : "Held by Jev";
+const shortPath = (value) => {
+  const home = os.homedir();
+  return value.startsWith(`${home}${path.sep}`) ? `~${value.slice(home.length)}` : value;
+};
+
+/**
+ * One message format for every ask/deny path: source, short reason, score
+ * comparison when the legacy threshold decided, environment, policy state,
+ * then the audit file when the whole line still fits. Redacted last so the
+ * reason or a path can never echo a command secret.
+ *
+ * @param {object} input
+ * @param {"ask" | "deny"} [input.effect]
+ * @param {string} [input.source]
+ * @param {string} [input.reason]
+ * @param {number} [input.score]
+ * @param {number} [input.threshold]
+ * @param {string} [input.environment]
+ * @param {boolean} [input.policy]
+ * @param {string | null} [input.auditPath]
+ * @returns {string}
+ */
+export const decisionMessage = ({
+  effect = "ask",
+  source,
+  reason,
+  score,
+  threshold,
+  environment = "unknown",
+  policy = true,
+  auditPath,
+} = {}) => {
+  const fields = [];
+  if (source) fields.push(source);
+  if (reason) fields.push(reason);
+  if (Number.isFinite(score) && Number.isFinite(threshold)) {
+    // Same relation as decide(): a low score allows, so a held score is >=.
+    const relation = score < threshold ? "<" : "≥";
+    fields.push(
+      `risque ${score.toFixed(2)} ${relation} seuil ${threshold.toFixed(2)}`,
+    );
+  }
+  fields.push(`env ${environment}`);
+  if (!policy) fields.push("no policy");
+
+  const head = redact(
+    [effect === "deny" ? "Denied" : "Held", ...fields].join(SEPARATOR),
+  );
+  const audit = auditPath ? `${SEPARATOR}audit: ${shortPath(auditPath)}` : "";
+  const full = `${head}${audit}`;
+  const message = full.length <= MAX_DECISION_MESSAGE_LENGTH ? full : head;
+  return message.length <= MAX_DECISION_MESSAGE_LENGTH
+    ? message
+    : `${message.slice(0, MAX_DECISION_MESSAGE_LENGTH - 1)}…`;
+};

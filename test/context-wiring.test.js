@@ -112,7 +112,7 @@ test("un contexte null laisse l'environnement unknown et tient l'action", async 
   await handler(request);
 
   assert.equal(request.effect, "ask");
-  assert.match(request.message, /Held by policy/);
+  assert.match(request.message, /^Held · context · unavailable · env unknown/);
   assert.equal(requests[0].environment, "unknown");
 });
 
@@ -126,7 +126,7 @@ test("le contexte ne peut pas élargir la policy : prod tient deploy malgré ALL
   await handler(request);
 
   assert.equal(request.effect, "ask");
-  assert.match(request.message, /policy_ask:deploy/);
+  assert.match(request.message, /prod holds deploy/);
 });
 
 test("environnement explicite prioritaire : le contexte n'est pas consulté", async () => {
@@ -215,7 +215,7 @@ test("changement d'intent : nouveau contexte, version suivante, cache invalidé"
   assert.equal(requests.length, 2);
   assert.equal(requests[1].environment, "prod");
   assert.equal(second.effect, "ask");
-  assert.match(second.message, /policy_ask:deploy/);
+  assert.match(second.message, /prod holds deploy/);
 });
 
 test("TTL dépassé : rafraîchissement puis contexte null → ask", async () => {
@@ -251,7 +251,7 @@ test("TTL dépassé : rafraîchissement puis contexte null → ask", async () =>
 
   assert.equal(calls, 2);
   assert.equal(second.effect, "ask");
-  assert.match(second.message, /Held by policy/);
+  assert.match(second.message, /^Held · context · unavailable/);
 });
 
 test("LLM en échec, JSON invalide ou confiance trop basse → null → ask", async () => {

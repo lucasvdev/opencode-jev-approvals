@@ -58,14 +58,17 @@ test("shell 'git status' (score 0.10) → allow, sans appel Jev (fast-path lectu
   assert.equal(calls(), 0);
 });
 
-test("shell 'npm publish' (score 0.91) → ask · Held by Jev", async () => {
+test("shell 'npm publish' (risque 0.91) → ask · Held · threshold", async () => {
   const { handler, calls } = makeHandler([{ score: 0.91, kind: "external_side_effect" }]);
   const event = makeEvent("shell", ["npm publish"], "ask", { command: "npm publish" });
 
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.equal(event.message, "Held by Jev · external_side_effect");
+  assert.equal(
+    event.message,
+    "Held · threshold · external_side_effect · risque 0.91 ≥ seuil 0.60 · env unknown · no policy",
+  );
   assert.equal(calls(), 1);
 });
 
@@ -106,5 +109,8 @@ test("Jev indisponible → ask · confirmation requise (fail closed)", async () 
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.equal(event.message, "Jev unavailable; confirmation required");
+  assert.equal(
+    event.message,
+    "Held · threshold · Jev unavailable · env unknown · no policy",
+  );
 });

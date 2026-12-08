@@ -85,10 +85,14 @@ so the same Go key is reused without copying it into the plugin config.
 | `contextTtlMs` | `JEV_CONTEXT_TTL_MS` | `300000` | Session context TTL and failure backoff |
 | `contextMinMessages` | `JEV_CONTEXT_MIN_MESSAGES` | `6` | Refresh the context after this many new messages |
 | `contextConfidence` | `JEV_CONTEXT_MIN_CONFIDENCE` | `0.6` | Minimum confidence for an inferred context |
-| `actions` | `JEV_ACTIONS` | `shell,edit,webfetch,external_directory` | Actions to review |
-| `readonly` | `JEV_READONLY` | `true` | Allow safe read-only shell commands without Jev |
+| `actions` | `JEV_ACTIONS` | `shell,edit,webfetch,external_directory,read` | Actions to review |
+| `readonly` | `JEV_READONLY` | `true` | Allow proved read-only shell, `read` and `external_directory` operations without Jev |
 | `environment` | `JEV_ENVIRONMENT` | `unknown` | `dev`, `staging` or `prod`; anything else is `unknown` |
 | `debug` | `JEV_DEBUG` | `false` | Log decisions without secrets |
+
+Read roots are not a plugin option: the project directory comes from
+`context.location.directory` at setup, `/tmp/opencode` is always allowed, and
+`JEV_READ_ROOTS` adds more (`:` separated, absolute paths).
 
 Example with explicit options:
 
@@ -107,6 +111,26 @@ Example with explicit options:
 }
 ```
 
+Ready-to-paste dev config (no proxy option exists; nothing else is needed):
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "/home/elva2940/Developpement/opencode-jev-approvals",
+      "options": { "environment": "dev" }
+    }
+  ]
+}
+```
+
+Copy `policy.example.json` to `~/.config/opencode-jev-approvals/policy.json`
+to activate the decision core. Its `dev` block allows `inspect`, `test`,
+`edit_project`, `git_write` and `fetch_public` with `max_risk: "high"`; the
+other blocks keep their caps. Without that file the plugin stays on the
+threshold path, and without `environment` the policy is `unknown`, so every
+classified operation is held — that is deliberate.
+
 `actions` accepts an array or a comma-separated string. `*` reviews every
 action that reaches `ask`.
 
@@ -115,17 +139,35 @@ With `debug` on, decisions are also appended to `/tmp/opencode/jev-approvals.log
 
 ## Read-only fast path
 
-When `readonly` is on, a shell command made only of safe inspection commands is
-allowed without a Jev call. The detector is conservative:
+When `readonly` is on, a shell command made only of proved read-only commands
+is allowed without a Jev call, and so are `read` / `external_directory`
+permission events whose paths are proved. The proof is positive, never a
+blocklist of dangerous words:
 
-- allows `grep`, `rg`, `head`, `tail`, `cat`, `ls`, `wc`, `stat`, `git status`,
-  `git diff`, `git log`, `git show`, `docker ps`, `docker compose ps`,
-  `docker logs`, `npm ls`, version commands, and pipes/chains of those;
-- rejects redirections, background jobs, subshells, command substitution,
-  `sudo`, `rm`, package installs/publishes, Docker mutations, Git writes, and
-  any command it does not recognise;
-- never fast-paths a command that names `.env`, `.ssh`, `.aws`, `.pem`, `.key`,
-  `id_rsa`, `secrets`, and similar paths.
+- content commands `cat`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `jq`
+  and non-recursive `grep` are allowed only when **every path argument**
+  resolves through `realpath` (symlinks included) under an allowed root, and no
+  argument matches a secret pattern;
+- `ls`, `stat`, `git status`, `git diff`, `git log`, `git show`, `docker ps`,
+  `docker compose ps`, `docker logs`, `npm ls`, version commands, and
+  pipes/chains of those are allowed as before;
+- output redirections are allowed only to `/tmp` or `/dev/null`; input
+  redirections must resolve under a root; any other redirection, background
+  job, subshell or command substitution (`$`, backticks) stays at `ask`;
+- `..`, `find -exec`/`-delete`, `xargs`, `env`, `sudo`, `alias`, `command`,
+  `exec`, recursive `grep`, `sort -o`, `uniq` with an output file, and any
+  unknown wrapper (for example `rtk`) are never proved: they go to the
+  classifier;
+- a secret path is never allowed, even under a root: `.env` (except
+  `.env.example`), `.ssh`, `.aws`, `.gnupg`, `.npmrc`, `.netrc`, `*.pem`,
+  `*.key`, `*.p12`, `*.kdbx`, `id_rsa`. A secret pattern anywhere in the
+  command or an argument means `ask`.
+
+Allowed roots: the project directory from `context.location.directory`,
+`/tmp/opencode`, and `JEV_READ_ROOTS`. The permission event itself carries no
+cwd; the project directory is only available at plugin setup. If that field is
+missing and `JEV_READ_ROOTS` is empty, relative paths are not proved and stay
+at `ask`; set `JEV_READ_ROOTS=/path/to/project` as the minimal workaround.
 
 Set `readonly: false` or `JEV_READONLY=0` to send every shell command to Jev.
 
@@ -144,9 +186,15 @@ replaces the threshold question with the decision core (`src/evaluate.js`):
 | Core decision | Effect | Message |
 | --- | --- | --- |
 | `ALLOW` | `allow` | none |
-| `ASK` | `ask` | `Held by policy · <reason>` |
-| `DENY` | `deny` | `Denied by policy · <reason>` |
-| `SANDBOX` | `ask` | `Sandbox required but no isolation is available; …` |
+| `ASK` | `ask` | `Held · <source> · <short reason> · env <env> · audit: <file>` |
+| `DENY` | `deny` | `Denied · <source> · <short reason> · env <env> · audit: <file>` |
+| `SANDBOX` | `ask` | `Held · classifier · sandbox required, no isolation · env <env>` |
+
+Every ask/deny message is one line, at most 140 characters, redacted, and
+built by `decisionMessage`: source (`policy`, `classifier`, `threshold`,
+`readonly`, `context`), short reason, the risk/threshold comparison on the
+threshold path, the environment, `no policy` when none is configured, then the audit
+file when it still fits.
 
 `allow` and `deny` events from OpenCode are still never rewritten. The core
 only runs after the static layer yields `ask`.
@@ -196,12 +244,12 @@ no key means no hook, so the user is asked as before.
 | Policy allows, classifier allows | `allow` |
 | Policy or classifier holds | stays `ask` |
 | Policy or classifier denies | `deny` |
-| Classifier timeout, HTTP error, malformed answer | stays `ask`, message names `classifier_failure` |
-| Audit write fails | stays `ask`, message `Decision not audited; confirmation required` |
-| Decision core throws | stays `ask`, message `Jev decision failed; confirmation required` |
+| Classifier timeout, HTTP error, malformed answer | stays `ask`, message `Held · classifier · classifier failed: <error>` |
+| Audit write fails | stays `ask`, message names `not audited` and the source |
+| Decision core throws | stays `ask`, message `Held · policy · decision failed` |
 | Threshold path (no valid policy file): Jev score below threshold | `allow` |
-| Threshold path: Jev score at or above threshold | stays `ask`, message `Held by Jev · <kind>` |
-| Threshold path: Jev timeout, HTTP error, malformed answer | stays `ask`, message `Jev unavailable; confirmation required` |
+| Threshold path: Jev score at or above threshold | stays `ask`, message `Held · threshold · <kind> · risque X ≥ seuil Y · env unknown · no policy` |
+| Threshold path: Jev timeout, HTTP error, malformed answer | stays `ask`, message `Held · threshold · Jev unavailable · env unknown · no policy` |
 | No API key | plugin registers nothing; all `ask` requests wait for the user |
 | Unexpected plugin error | stays `ask`, never throws into the agent turn |
 

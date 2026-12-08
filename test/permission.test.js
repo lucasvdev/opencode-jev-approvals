@@ -19,7 +19,7 @@ const makeHandler = (verdicts, options = {}) => {
     client,
     cache: createCache({ ttlMs: 60_000 }),
     threshold: 0.6,
-    actions: new Set(["shell", "edit", "webfetch", "external_directory"]),
+    actions: new Set(["shell", "edit", "webfetch", "external_directory", "read"]),
     ...options,
   });
   return { handler, calls: () => calls };
@@ -36,6 +36,34 @@ test("allows a read-only shell command without asking Jev", async () => {
 
   assert.equal(event.effect, "allow");
   assert.equal(calls(), 0);
+});
+
+test("allows a read under the project cwd without asking Jev", async () => {
+  const { handler, calls } = makeHandler([new Error("must not be called")], {
+    readRoots: [process.cwd()],
+  });
+  const event = makeEvent({ action: "read", resources: ["README.md"] });
+
+  await handler(event);
+
+  assert.equal(event.effect, "allow");
+  assert.equal(calls(), 0);
+});
+
+test("keeps a secret read and a read outside the roots at ask", async () => {
+  const { handler, calls } = makeHandler(
+    [makeVerdict(0.9), makeVerdict(0.9)],
+    { readRoots: [process.cwd()] },
+  );
+  const secret = makeEvent({ action: "read", resources: [".env"] });
+  const outside = makeEvent({ action: "read", resources: ["/etc/passwd"] });
+
+  await handler(secret);
+  await handler(outside);
+
+  assert.equal(secret.effect, "ask");
+  assert.equal(outside.effect, "ask");
+  assert.equal(calls(), 2);
 });
 
 test("does not fast-path a write command", async () => {
@@ -97,7 +125,10 @@ test("keeps an ask and names the effect when Jev holds", async () => {
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.equal(event.message, "Held by Jev · external_side_effect");
+  assert.equal(
+    event.message,
+    "Held · threshold · external_side_effect · risque 0.91 ≥ seuil 0.60 · env unknown · no policy",
+  );
   assert.equal(calls(), 1);
 });
 
@@ -116,7 +147,7 @@ test("does not touch allow or deny events", async () => {
 
 test("ignores actions outside the configured set", async () => {
   const { handler, calls } = makeHandler([makeVerdict(0.1)]);
-  const event = makeEvent({ action: "read" });
+  const event = makeEvent({ action: "browser", resources: ["https://example.com"] });
 
   await handler(event);
 
@@ -141,7 +172,10 @@ test("fails closed to the user when Jev fails", async () => {
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.equal(event.message, "Jev unavailable; confirmation required");
+  assert.equal(
+    event.message,
+    "Held · threshold · Jev unavailable · env unknown · no policy",
+  );
   assert.equal(calls(), 1);
 });
 
@@ -192,5 +226,8 @@ test("never throws from the hook, even when the cache fails", async () => {
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.equal(event.message, "Jev check failed; confirmation required");
+  assert.equal(
+    event.message,
+    "Held · threshold · Jev check failed · env unknown · no policy",
+  );
 });

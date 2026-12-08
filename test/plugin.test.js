@@ -90,6 +90,7 @@ test("wires the session context manager into the decision core", async () => {
   });
 
   assert.equal(handlerInput.contextManager, manager);
+  assert.match(handlerInput.auditPath, /audit\.jsonl$/);
   assert.equal(managerInput.session, session);
   assert.equal(managerInput.ttlMs, 120000);
   assert.equal(managerInput.minNewMessages, 3);

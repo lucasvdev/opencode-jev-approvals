@@ -91,8 +91,7 @@ test("ask + DENY → deny avec raison", async () => {
   await handler(event);
 
   assert.equal(event.effect, "deny");
-  assert.match(event.message, /Denied by policy · /);
-  assert.match(event.message, /delete_resource/);
+  assert.match(event.message, /^Denied · policy · prod denies delete_resource · env prod/);
 });
 
 test("ask + SANDBOX → ask avec message d'isolation absente", async () => {
@@ -102,7 +101,7 @@ test("ask + SANDBOX → ask avec message d'isolation absente", async () => {
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.match(event.message, /no isolation is available/);
+  assert.match(event.message, /no isolation/);
 });
 
 test("classificateur qui lève (timeout) → ask inchangé", async () => {
@@ -114,7 +113,7 @@ test("classificateur qui lève (timeout) → ask inchangé", async () => {
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.match(event.message, /Held by policy · classifier_failure:timeout/);
+  assert.match(event.message, /^Held · classifier · classifier failed: timeout/);
 });
 
 test("classificateur qui répond du JSON invalide → ask inchangé", async () => {
@@ -124,7 +123,7 @@ test("classificateur qui répond du JSON invalide → ask inchangé", async () =
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.match(event.message, /classifier_failure:malformed_response/);
+  assert.match(event.message, /classifier failed: malformed_response/);
 });
 
 test("audit en échec → ask, même si la policy autorise", async () => {
@@ -186,7 +185,7 @@ test("sans environnement explicite, unknown tient même un ALLOW", async () => {
   await handler(event);
 
   assert.equal(event.effect, "ask");
-  assert.match(event.message, /unknown_operation/);
+  assert.match(event.message, /has no rule for inspect/);
 });
 
 test("un ALLOW en cache ne survit pas à un changement de version de policy", async () => {

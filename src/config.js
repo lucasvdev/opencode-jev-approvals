@@ -15,6 +15,7 @@ export const DEFAULT_ACTIONS = Object.freeze([
   "edit",
   "webfetch",
   "external_directory",
+  "read",
 ]);
 
 export const ENVIRONMENTS = Object.freeze(["dev", "staging", "prod"]);

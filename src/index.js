@@ -127,6 +127,7 @@ export const createPlugin = (dependencies = {}) => {
       let contextManager;
       let policyWarning;
       let coreActive = false;
+      const auditFile = process.env.JEV_AUDIT_FILE || DEFAULT_AUDIT_FILE;
 
       /**
        * @param {Record<string, unknown>} activePolicy
@@ -135,9 +136,7 @@ export const createPlugin = (dependencies = {}) => {
         coreActive = true;
         policy = activePolicy;
         try {
-          audit = createAuditSinkImpl({
-            filePath: process.env.JEV_AUDIT_FILE || DEFAULT_AUDIT_FILE,
-          });
+          audit = createAuditSinkImpl({ filePath: auditFile });
         } catch {
           audit = { record: async () => false };
         }
@@ -192,6 +191,11 @@ export const createPlugin = (dependencies = {}) => {
         config.debug ? createFileSink(debugFile) : null,
       );
       const cache = createCacheImpl({ ttlMs: config.cacheTtlMs });
+      // The project cwd is not on the permission event; it is available once,
+      // at setup, as context.location.directory. Without it (or
+      // JEV_READ_ROOTS) path-taking reads stay at ask.
+      const projectDirectory =
+        typeof ctx.location?.directory === "string" ? ctx.location.directory : null;
       const handler = createHandler({
         client,
         cache,
@@ -199,11 +203,13 @@ export const createPlugin = (dependencies = {}) => {
         actions: config.actions,
         debug: config.debug,
         readonly: config.readonly,
+        readRoots: projectDirectory ? [projectDirectory] : [],
         ...(coreActive
           ? {
               classifier,
               policy,
               audit,
+              auditPath: auditFile,
               environment: config.environment ?? "unknown",
               modelVersion: config.model,
               contextManager,

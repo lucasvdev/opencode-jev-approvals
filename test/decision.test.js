@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import {
   decide,
-  holdMessage,
   isReviewable,
   permissionCacheKey,
   stableStringify,
@@ -69,7 +68,3 @@ test("decide holds exactly at the threshold and allows below it", () => {
   assert.equal(decide(0.61, 0.6), "ask");
 });
 
-test("holdMessage names the classified effect", () => {
-  assert.equal(holdMessage("writes_project"), "Held by Jev · writes_project");
-  assert.equal(holdMessage(null), "Held by Jev");
-});
