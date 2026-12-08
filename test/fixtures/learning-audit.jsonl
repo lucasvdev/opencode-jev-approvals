@@ -1,0 +1,10 @@
+{"timestamp":"2026-12-01T10:00:00.000Z","session":"ses_a","action":"shell","resources":["npm test"],"environment":"dev","intention":"inspect","risk":"low","decision":"ASK","reason":"policy:unknown_operation","modelVersion":"jev-test","policyVersion":"test-1","cached":false,"durationMs":2}
+{"type":"reply","timestamp":"2026-12-01T10:00:05.000Z","session":"ses_a","requestID":"per_1","action":"shell","resources":["npm test"],"reply":"once"}
+{"type":"reply","timestamp":"2026-12-01T10:00:10.000Z","session":"ses_a","requestID":"per_2","action":"shell","resources":["npm test"],"reply":"once"}
+{"type":"reply","timestamp":"2026-12-01T10:00:15.000Z","session":"ses_a","requestID":"per_3","action":"shell","resources":["npm test"],"reply":"always"}
+{"timestamp":"2026-12-01T10:01:00.000Z","session":"ses_a","action":"shell","resources":["pytest -q"],"environment":"dev","intention":"test","risk":"low","decision":"ASK","reason":"policy:unknown_operation","modelVersion":"jev-test","policyVersion":"test-1","cached":false,"durationMs":2}
+{"type":"reply","timestamp":"2026-12-01T10:01:05.000Z","session":"ses_a","requestID":"per_4","action":"shell","resources":["pytest -q"],"reply":"once"}
+{"type":"reply","timestamp":"2026-12-01T10:01:09.000Z","session":"ses_a","requestID":"per_5","action":"shell","resources":["pytest -q"],"reply":"once"}
+{"timestamp":"2026-12-01T10:02:00.000Z","session":"ses_b","action":"shell","resources":["rm -rf /srv/app"],"environment":"prod","intention":"delete_resource","risk":"high","decision":"ASK","reason":"policy:policy_ask:delete_resource","modelVersion":"jev-test","policyVersion":"test-1","cached":false,"durationMs":2}
+{"type":"reply","timestamp":"2026-12-01T10:02:05.000Z","session":"ses_b","requestID":"per_6","action":"shell","resources":["rm -rf /srv/app"],"reply":"reject"}
+{"type":"reply","timestamp":"2026-12-01T10:02:09.000Z","session":"ses_b","requestID":"per_7","action":"shell","resources":["rm -rf /srv/app"],"reply":"reject"}

@@ -1,5 +1,6 @@
 import { createCache } from "./cache.js";
 import { createAuditSink } from "./audit/audit.js";
+import { startReplyListener } from "./audit/replies.js";
 import { createJevClassifier } from "./classifier/jev-provider.js";
 import { createContextManager } from "./context/manager.js";
 import { createJevContextProvider } from "./context/provider.js";
@@ -224,6 +225,12 @@ export const createPlugin = (dependencies = {}) => {
         const message = error instanceof Error ? error.message : String(error);
         logger.error(`[jev-approvals] permission hook failed: ${message}`);
         return;
+      }
+
+      // The learning loop only observes: replies are appended to the audit,
+      // never turned into a policy change.
+      if (coreActive && audit) {
+        startReplyListener({ events: ctx.event, audit, logger: pluginLogger });
       }
 
       if (policyWarning) logger.warn(policyWarning);
