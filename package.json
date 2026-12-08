@@ -8,7 +8,7 @@
     ".": "./src/index.js"
   },
   "scripts": {
-    "test": "node --test test/core.test.js test/classifier.test.js test/jev.test.js",
+    "test": "node --test test/core.test.js test/rules.test.js test/classifier.test.js test/jev.test.js",
     "eval": "node scripts/eval-classifier.mjs"
   },
   "engines": {

@@ -4,6 +4,7 @@ import { resolveConfig } from "./config.js";
 import { createFileSink } from "./debug.js";
 import { createPermissionHandler } from "./permission.js";
 import { createJevClient } from "./jev.js";
+import { DEFAULT_RULES, loadRules } from "./rules.js";
 
 export const PLUGIN_ID = "opencode-jev-approvals";
 const DEFAULT_DEBUG_FILE = "/tmp/opencode/jev-approvals.log";
@@ -137,6 +138,17 @@ export const createPlugin = (dependencies = {}) => {
         classifier = undefined;
       }
 
+      let rules;
+      try {
+        rules = await loadRules(config.rulesFile);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        pluginLogger.warn(
+          `[jev-approvals] rules file unreadable, keeping high/critical ask: ${message}`,
+        );
+        rules = DEFAULT_RULES;
+      }
+
       // The permission event carries no working directory: read it from the
       // session so the classifier can tell a project path from the system one.
       const resolveWorkspace = async (sessionID) => {
@@ -167,6 +179,7 @@ export const createPlugin = (dependencies = {}) => {
         actions: config.actions,
         audit,
         resolveWorkspace,
+        rules,
         auditPath: config.auditFile,
         modelVersion: config.model,
         debug: config.debug,
@@ -192,6 +205,8 @@ export const createPlugin = (dependencies = {}) => {
           setup: nextSetup(),
           auditFile: config.auditFile,
           classifierLog: config.classifierLog ? config.classifierLogFile : null,
+          rulesFile: config.rulesFile,
+          rules: rules.rules.length,
         });
       }
     },

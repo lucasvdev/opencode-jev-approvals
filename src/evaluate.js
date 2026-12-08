@@ -1,7 +1,5 @@
 import { validateClassification } from "./classifier/response-validator.js";
-
-/** Risks that always ask, whatever the intention. */
-export const ASK_RISKS = Object.freeze(["high", "critical"]);
+import { decideByRules, DEFAULT_RULES } from "./rules.js";
 
 /**
  * @param {unknown} error
@@ -58,12 +56,13 @@ const requestError = (request) => {
  * @param {{ classify: (request: import("./types.js").OperationRequest) => Promise<unknown> } | undefined} options.classifier
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> } | undefined} [options.audit]
  * @param {string} [options.modelVersion]
+ * @param {import("./rules.js").RuleSet} [options.rules]
  * @param {() => number} [options.now]
  * @returns {Promise<Record<string, any>>}
  */
 export const evaluateOperation = async (
   request,
-  { classifier, audit, modelVersion = "unknown", now = Date.now } = {},
+  { classifier, audit, modelVersion = "unknown", rules = DEFAULT_RULES, now = Date.now } = {},
 ) => {
   const startedAt = now();
 
@@ -92,12 +91,8 @@ export const evaluateOperation = async (
   } else if (classification.decision === "SANDBOX") {
     decision = "ASK";
     reason = "classifier:sandbox";
-  } else if (ASK_RISKS.includes(classification.risk)) {
-    decision = "ASK";
-    reason = `classifier:risk_${classification.risk}`;
   } else {
-    decision = "ALLOW";
-    reason = `classifier:${classification.intention}/${classification.risk}`;
+    ({ decision, reason } = decideByRules(rules, classification));
   }
 
   const result = {

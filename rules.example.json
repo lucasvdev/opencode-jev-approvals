@@ -1,0 +1,12 @@
+{
+  "default": "allow",
+  "rules": [
+    { "intent": "*", "risk": "critical", "action": "ask" },
+    { "intent": "delete_resource", "risk": "high", "action": "ask" },
+    { "intent": "read_secret", "risk": "high", "action": "ask", "minConfidence": 0.8 },
+    { "intent": "deploy", "risk": "high", "action": "ask" },
+    { "intent": "system_change", "risk": "high", "action": "ask" },
+    { "intent": "edit_project", "risk": "medium", "action": "allow", "minConfidence": 0.6 },
+    { "intent": "*", "risk": "high", "action": "allow" }
+  ]
+}

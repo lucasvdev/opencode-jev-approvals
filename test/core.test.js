@@ -7,6 +7,7 @@ import { resolveConfig } from "../src/config.js";
 import { decisionMessage, MAX_DECISION_MESSAGE_LENGTH } from "../src/decision.js";
 import { evaluateOperation } from "../src/evaluate.js";
 import { createPermissionHandler } from "../src/permission.js";
+import { parseRules } from "../src/rules.js";
 
 const classification = (overrides = {}) => ({
   decision: "ALLOW",
@@ -62,8 +63,32 @@ test("risk alone decides: low/medium allow, high/critical ask", async () => {
   for (const risk of ["high", "critical"]) {
     const result = await evaluate(shell("pytest -q"), { risk });
     assert.equal(result.decision, "ASK", risk);
-    assert.equal(result.reason, `classifier:risk_${risk}`);
+    assert.equal(result.reason, "rule:ask", risk);
   }
+});
+
+test("a rules file decides the intent and risk pair", async () => {
+  const rules = parseRules({
+    default: "allow",
+    rules: [
+      { intent: "delete_resource", risk: "high", action: "ask" },
+      { intent: "*", risk: "critical", action: "ask" },
+    ],
+  });
+  const allowed = await evaluate(
+    shell("rm -rf /tmp/x"),
+    { intention: "delete_resource", risk: "low" },
+    { rules },
+  );
+  assert.equal(allowed.decision, "ALLOW");
+
+  const held = await evaluate(
+    shell("rm -rf /tmp/x"),
+    { intention: "delete_resource", risk: "high" },
+    { rules },
+  );
+  assert.equal(held.decision, "ASK");
+  assert.equal(held.reason, "rule:ask");
 });
 
 test("classifier deny and sandbox ask instead of blocking", async () => {

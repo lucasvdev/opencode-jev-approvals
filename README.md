@@ -1,12 +1,15 @@
 # opencode-jev-approvals
 
-Permission approvals for OpenCode judged by a Jev classifier. There is no
-policy, no environment and no learned rules: every operation OpenCode resolved
-to `ask` is classified once, and its risk decides.
+Permission approvals for OpenCode judged by a Jev classifier. Every operation
+OpenCode resolved to `ask` is classified once; an optional rules file maps the
+classifier's intent and risk pair to `allow` or `ask`. Without that file the
+risk alone decides.
 
 - `allow` and `deny` from OpenCode are never rewritten.
-- Risk `low` or `medium` → the operation runs.
-- Risk `high` or `critical` → the user is asked.
+- Built-in rules (no file): risk `low` or `medium` → runs, `high` or `critical`
+  → the user is asked.
+- A rules file can allow a specific `(intent, risk)` pair, or ask on a lower
+  risk, and carry a `minConfidence` floor.
 - Classifier `DENY` or `SANDBOX` → the user is asked; the plugin never denies by
   itself, so the decision stays with the user.
 - Classifier unavailable, timeout, malformed answer, or a failed audit write
@@ -50,15 +53,15 @@ Restart OpenCode after changing the plugin list or permissions.
 ## Decision
 
 The classifier answers with four values: `decision`, `intention`, `risk` and
-`confidence`. The plugin only uses the first three:
+`confidence`. A valid answer is then matched against the rules file:
 
 | Classifier answer | Effect |
 | --- | --- |
 | `DENY` | `ask` |
 | `SANDBOX` | `ask` |
-| risk `high` / `critical` | `ask` |
-| risk `low` / `medium` | `allow` |
 | failure, invalid answer, audit write failed | `ask` |
+| anything else | the first matching rule, else the file's `default` |
+| no rules file | `high` / `critical` → `ask`, `low` / `medium` → `allow` |
 
 Prompt message on a hold, one line, at most 140 characters, redacted:
 
@@ -82,9 +85,35 @@ OpenChamber key file > defaults.
 | `actions` | `JEV_ACTIONS` | `shell,edit,webfetch,external_directory,read` | Actions reviewed |
 | `classifierLog` | `JEV_CLASSIFIER_LOG` | `true` | Append every classifier call and answer |
 | `debug` | `JEV_DEBUG` | `false` | Log decisions without secrets |
+| `rulesFile` | `JEV_RULES_FILE` | `~/.config/opencode-jev-approvals/rules.json` | Intent × risk rules |
 
 The key file is the one OpenChamber already writes for its custom classifier,
 so the same key is reused without copying it into the plugin config.
+
+## Rules file
+
+Read once at setup (restart to reload). Missing file = built-in rules. A broken
+file is logged and the built-in rules apply, so a typo can never allow
+everything.
+
+```json
+{
+  "default": "allow",
+  "rules": [
+    { "intent": "*", "risk": "critical", "action": "ask" },
+    { "intent": "delete_resource", "risk": "high", "action": "ask" },
+    { "intent": "read_secret", "risk": "high", "action": "ask", "minConfidence": 0.8 },
+    { "intent": "edit_project", "risk": "medium", "action": "allow", "minConfidence": 0.6 },
+    { "intent": "*", "risk": "high", "action": "allow" }
+  ]
+}
+```
+
+- First matching rule wins; `*` matches any intent or risk.
+- `action` is `allow` or `ask` (the plugin never denies: a `deny` stays yours).
+- `minConfidence` is optional; below it an `allow` becomes `ask`. It never
+  raises an `ask`.
+- `default` applies when nothing matches; absent = `ask`.
 
 ## Classifier log (learning dataset)
 

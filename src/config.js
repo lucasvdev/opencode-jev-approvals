@@ -16,6 +16,12 @@ export const DEFAULT_ACTIONS = Object.freeze([
 export const STATE_DIR = path.join(os.homedir(), ".local", "state", "opencode-jev-approvals");
 export const DEFAULT_AUDIT_FILE = path.join(STATE_DIR, "audit.jsonl");
 export const DEFAULT_CLASSIFIER_LOG_FILE = path.join(STATE_DIR, "classifier.jsonl");
+export const DEFAULT_RULES_FILE = path.join(
+  os.homedir(),
+  ".config",
+  "opencode-jev-approvals",
+  "rules.json",
+);
 
 const KEY_ENV_NAMES = ["OPENCODE_GO_API_KEY", "TYPESAFE_API_KEY"];
 
@@ -189,6 +195,10 @@ export const resolveConfig = async ({
       true,
     ),
     auditFile: nonEmptyString(env.JEV_AUDIT_FILE) ?? DEFAULT_AUDIT_FILE,
+    rulesFile:
+      nonEmptyString(options.rulesFile) ??
+      nonEmptyString(env.JEV_RULES_FILE) ??
+      DEFAULT_RULES_FILE,
     classifierLogFile:
       nonEmptyString(env.JEV_CLASSIFIER_LOG_FILE) ?? DEFAULT_CLASSIFIER_LOG_FILE,
   };

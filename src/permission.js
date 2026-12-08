@@ -17,6 +17,9 @@ export const describeReason = (reason) => {
   if (value.startsWith("classifier_failure:")) {
     return `classifier failed: ${value.slice("classifier_failure:".length)}`;
   }
+  if (value === "rule:low_confidence") return "low confidence";
+  if (value === "rule:ask" || value === "rule:default_ask") return "needs confirmation";
+  if (value.startsWith("rule:")) return "rules file";
   return value || "held";
 };
 
@@ -30,6 +33,7 @@ export const describeReason = (reason) => {
  * @param {Set<string>} input.actions
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> } | undefined} [input.audit]
  * @param {((sessionID: string | undefined) => Promise<import("./types.js").OperationWorkspace | null>) | undefined} [input.resolveWorkspace]
+ * @param {import("./rules.js").RuleSet} [input.rules]
  * @param {string | null} [input.auditPath]
  * @param {string} [input.modelVersion]
  * @param {boolean} [input.debug]
@@ -41,6 +45,7 @@ export const createPermissionHandler = ({
   actions,
   audit,
   resolveWorkspace,
+  rules,
   auditPath = null,
   modelVersion = "unknown",
   debug = false,
@@ -89,7 +94,7 @@ export const createPermissionHandler = ({
           metadata: event.metadata,
           workspace,
         },
-        { classifier, audit, modelVersion },
+        { classifier, audit, modelVersion, rules },
       );
 
       apply(event, result);
