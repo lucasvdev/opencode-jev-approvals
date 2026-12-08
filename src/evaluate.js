@@ -9,7 +9,23 @@ import {
 } from "./policy/policy.js";
 import { safetyFloorViolation } from "./safety-floor.js";
 
-export const DEFAULT_ALLOW_CONFIDENCE = 0.6;
+// Confidence is only one lock: it must clear a bar proportional to the risk.
+// A routine read at 0.49 is fine; a deployment never is, whatever the score.
+export const ALLOW_CONFIDENCE_BY_RISK = Object.freeze({
+  low: 0.45,
+  medium: 0.6,
+});
+
+/**
+ * Required confidence for ALLOW, or null when no confidence can authorize.
+ *
+ * @param {string} risk
+ * @returns {number | null}
+ */
+export const allowConfidenceFor = (risk) =>
+  Object.hasOwn(ALLOW_CONFIDENCE_BY_RISK, risk)
+    ? ALLOW_CONFIDENCE_BY_RISK[risk]
+    : null;
 
 /**
  * @param {unknown} request
@@ -70,7 +86,6 @@ const failureLabel = (error) => {
  * @param {Record<string, unknown>} [deps.policy]
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> }} [deps.audit]
  * @param {string} [deps.modelVersion]
- * @param {number} [deps.confidenceThreshold]
  * @param {() => number} [deps.now]
  * @returns {Promise<object>}
  */
@@ -81,7 +96,6 @@ export const evaluateOperation = async (
     policy = DEFAULT_POLICY,
     audit,
     modelVersion = "unknown",
-    confidenceThreshold = DEFAULT_ALLOW_CONFIDENCE,
     now = Date.now,
   },
 ) => {
@@ -136,11 +150,15 @@ export const evaluateOperation = async (
         request.metadata,
       );
       const maxRisk = maxRiskFor(policy, environment);
+      const requiredConfidence = allowConfidenceFor(classification.risk);
       if (violation) {
         gateReason = `safety_floor:${violation}`;
       } else if (!riskAllowed(classification.risk, maxRisk)) {
         gateReason = `risk_above_${maxRisk}`;
-      } else if (classification.confidence < confidenceThreshold) {
+      } else if (
+        requiredConfidence === null ||
+        classification.confidence < requiredConfidence
+      ) {
         gateReason = "low_confidence";
       }
     }

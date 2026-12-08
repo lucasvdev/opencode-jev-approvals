@@ -211,7 +211,7 @@ test("un ALLOW en cache ne survit pas à un changement de version de policy", as
 
 test("un ALLOW en cache ne survit pas à un changement d'environnement", async () => {
   const cache = createCache({ ttlMs: 60_000 });
-  const dev = makeHandler(verdict("ALLOW", "inspect", "high"), {
+  const dev = makeHandler(verdict("ALLOW", "inspect", "medium"), {
     cache,
     environment: "dev",
   });
@@ -219,9 +219,16 @@ test("un ALLOW en cache ne survit pas à un changement d'environnement", async (
   await dev.handler(first);
   assert.equal(first.effect, "allow");
 
-  const prod = makeHandler(verdict("ALLOW", "inspect", "high"), {
+  const prod = makeHandler(verdict("ALLOW", "inspect", "medium"), {
     cache,
     environment: "prod",
+    policy: {
+      ...POLICY,
+      environments: {
+        ...POLICY.environments,
+        prod: { allow: ["inspect"], max_risk: "low" },
+      },
+    },
   });
   const second = command("python3 scripts/build.py");
   await prod.handler(second);

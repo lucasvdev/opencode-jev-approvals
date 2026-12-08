@@ -81,7 +81,9 @@ The classifier is advisory. Its `ALLOW` never authorizes on its own: an
    `$(`, `curl`/`wget` with a modifying method or data, and writing
    `psql`/`mysql`. Any match yields `ASK`.
 3. The risk is at or below the environment's `max_risk`.
-4. The confidence is at least 0.6 (`DEFAULT_ALLOW_CONFIDENCE`).
+4. The confidence clears a bar proportional to the risk:
+   `low` ≥ 0.45, `medium` ≥ 0.60 (`ALLOW_CONFIDENCE_BY_RISK`). A `high` or
+   `critical` risk is never allowed by confidence alone, whatever the score.
 
 For a non-shell action (`edit`, `webfetch`, `task`…), a model label never
 produces `ALLOW`: the outcome is the policy decision or `ASK`.

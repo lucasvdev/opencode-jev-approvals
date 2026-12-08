@@ -35,6 +35,7 @@ test("prompt is versioned, enumerates answers and marks resources as untrusted",
   ]);
   assert.equal(body.questions.risk.type, "choice");
   assert.equal(body.questions.confidence.type, "noul");
+  assert.match(body.state.instructions, /not how cautious/);
 });
 
 test("Jev classifier reuses client.request and maps answers", async () => {

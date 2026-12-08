@@ -115,3 +115,30 @@ test("startReplyListener ignore un runtime sans flux d'événements", () => {
   assert.equal(startReplyListener({ events: undefined, audit: undefined }), null);
   assert.equal(startReplyListener({ events: {}, audit: undefined }), null);
 });
+
+test("quatre événements reply identiques n'écrivent qu'une ligne", async () => {
+  const directory = await tempDir();
+  const filePath = join(directory, "audit.jsonl");
+
+  try {
+    const audit = createAuditSink({ filePath });
+    const recorder = createReplyRecorder({ audit });
+    await consumeReplies(stream([asked, replied, replied, replied, replied]), recorder);
+
+    const lines = (await readFile(filePath, "utf8")).trim().split("\n");
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).requestID, "per_1");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("un second abonnement sur le même flux d'événements est refusé", async () => {
+  const events = { subscribe: () => stream([asked, replied]) };
+  const audit = { record: async () => true };
+
+  const first = startReplyListener({ events, audit, logger: { warn: () => {} } });
+  assert.ok(first);
+  assert.equal(await first, 2);
+  assert.equal(startReplyListener({ events, audit, logger: { warn: () => {} } }), null);
+});

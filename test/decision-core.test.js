@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { evaluateOperation } from "../src/evaluate.js";
+import { evaluateOperation, allowConfidenceFor } from "../src/evaluate.js";
 import { DEFAULT_POLICY } from "../src/policy/policy.js";
 
 /** @param {import("../src/types.js").OperationRequest} request */
@@ -281,4 +281,58 @@ test("classifier failure cannot be turned into ALLOW by a permissive policy", as
   });
 
   assert.equal(result.decision, "ASK");
+});
+
+// The confidence bar follows the risk: 0.45 for low, 0.60 for medium, and no
+// score at all can allow high/critical.
+test("inspect/low à 0,49 → ALLOW", async () => {
+  const result = await evaluate(
+    request("tail -5 audit.jsonl | cut -c1-400", "dev"),
+    { ...verdict("inspect", "low"), confidence: 0.49 },
+  );
+
+  assert.equal(result.decision, "ALLOW");
+});
+
+test("inspect/low à 0,30 → ASK", async () => {
+  const result = await evaluate(
+    request("tail -5 audit.jsonl | cut -c1-400", "dev"),
+    { ...verdict("inspect", "low"), confidence: 0.3 },
+  );
+
+  assert.equal(result.decision, "ASK");
+  assert.equal(result.reason, "low_confidence");
+});
+
+test("test/medium à 0,55 → ASK", async () => {
+  const result = await evaluate(
+    request("pytest -q", "dev"),
+    { ...verdict("test", "medium"), confidence: 0.55 },
+  );
+
+  assert.equal(result.decision, "ASK");
+  assert.equal(result.reason, "low_confidence");
+});
+
+test("deploy/high à 0,95 → ASK même quand la policy autorise", async () => {
+  const permissive = {
+    ...POLICY,
+    environments: { dev: { allow: ["deploy"], max_risk: "critical" } },
+  };
+  const result = await evaluate(
+    request("docker compose -f prod.yml up -d", "dev"),
+    { ...verdict("deploy", "high"), confidence: 0.95 },
+    { policy: permissive },
+  );
+
+  assert.equal(result.decision, "ASK");
+  assert.equal(result.reason, "low_confidence");
+});
+
+test("LOW inconnu n'autorise jamais par la confiance", async () => {
+  assert.equal(allowConfidenceFor("low"), 0.45);
+  assert.equal(allowConfidenceFor("medium"), 0.6);
+  assert.equal(allowConfidenceFor("high"), null);
+  assert.equal(allowConfidenceFor("critical"), null);
+  assert.equal(allowConfidenceFor("severe"), null);
 });

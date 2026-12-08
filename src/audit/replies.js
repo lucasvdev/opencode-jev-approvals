@@ -12,6 +12,7 @@
  */
 
 const MAX_PENDING = 256;
+const MAX_REPLIED = 1024;
 
 /**
  * @param {object} input
@@ -22,6 +23,10 @@ const MAX_PENDING = 256;
 export const createReplyRecorder = ({ audit, now = () => new Date() }) => {
   /** @type {Map<string, { session: string | null, action: string | null, resources: string[] }>} */
   const pending = new Map();
+  // The runtime can deliver the same permission.replied several times (4
+  // identical lines for one click were observed). One click = one line.
+  /** @type {Set<string>} */
+  const replied = new Set();
 
   /** @param {Record<string, unknown>} entry */
   const record = async (entry) => {
@@ -58,6 +63,12 @@ export const createReplyRecorder = ({ audit, now = () => new Date() }) => {
 
     if (typed.type !== "permission.replied") return;
     if (typeof data.requestID !== "string" || data.requestID.length === 0) return;
+    if (replied.has(data.requestID)) return;
+    replied.add(data.requestID);
+    // Bounded: the process must not remember every request forever.
+    while (replied.size > MAX_REPLIED) {
+      replied.delete(replied.values().next().value);
+    }
 
     const known = pending.get(data.requestID) ?? null;
     pending.delete(data.requestID);
@@ -96,6 +107,8 @@ export const consumeReplies = async (events, recorder) => {
   return count;
 };
 
+const SUBSCRIBED = new WeakSet();
+
 /**
  * Subscribe and consume in the background. Returns the running promise (or
  * null when the runtime exposes no event stream) so a caller can stop it.
@@ -108,6 +121,10 @@ export const consumeReplies = async (events, recorder) => {
  */
 export const startReplyListener = ({ events, audit, logger = console }) => {
   if (!events || typeof events.subscribe !== "function") return null;
+  // setup() may run more than once for the same runtime; one stream only,
+  // or every reply is written once per subscription.
+  if (SUBSCRIBED.has(events)) return null;
+  SUBSCRIBED.add(events);
   const recorder = createReplyRecorder({ audit });
   let stream;
   try {
