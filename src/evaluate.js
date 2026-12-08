@@ -7,6 +7,7 @@ import {
   maxRiskFor,
   riskAllowed,
 } from "./policy/policy.js";
+import { learningConfigFor, matchLearnedRule } from "./learning.js";
 import { safetyFloorViolation } from "./safety-floor.js";
 
 // Confidence is only one lock: it must clear a bar proportional to the risk.
@@ -86,6 +87,7 @@ const failureLabel = (error) => {
  * @param {Record<string, unknown>} [deps.policy]
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> }} [deps.audit]
  * @param {string} [deps.modelVersion]
+ * @param {any[]} [deps.learned] active learned rules (never a control bypass)
  * @param {() => number} [deps.now]
  * @returns {Promise<object>}
  */
@@ -96,6 +98,7 @@ export const evaluateOperation = async (
     policy = DEFAULT_POLICY,
     audit,
     modelVersion = "unknown",
+    learned = [],
     now = Date.now,
   },
 ) => {
@@ -165,13 +168,50 @@ export const evaluateOperation = async (
     if (gateReason) decision = "ASK";
   }
 
+  // A learned rule only stops a prompt. It never overrides a DENY, a failed
+  // classifier, the static safety floor, the environment cap, the learning
+  // risk cap or the confidence gate; every one of them still applies here.
+  let learnedRule = null;
+  if (decision === "ASK" && request?.action === "shell") {
+    const learning = learningConfigFor(policy, environment);
+    if (learning.enabled) {
+      const match = matchLearnedRule(learned, {
+        action: request.action,
+        resources: request.resources,
+        environment,
+      });
+      if (match) {
+        const violation = safetyFloorViolation(
+          request.action,
+          request.resources,
+          request.metadata,
+        );
+        const maxRisk = maxRiskFor(policy, environment);
+        const requiredConfidence = allowConfidenceFor(classification.risk);
+        if (
+          classification.valid &&
+          !violation &&
+          riskAllowed(classification.risk, maxRisk) &&
+          riskAllowed(classification.risk, learning.family_max_risk) &&
+          requiredConfidence !== null &&
+          classification.confidence >= requiredConfidence
+        ) {
+          decision = "ALLOW";
+          learnedRule = match;
+        }
+      }
+    }
+  }
+
   const reason = !classification.valid
     ? `classifier_failure:${classification.reason}`
-    : gateReason
-      ? gateReason
-      : DECISION_RANK[policyDecision.decision] > DECISION_RANK[classification.decision]
-        ? `policy:${policyDecision.ruleId}`
-        : `classifier:${classification.intention}/${classification.risk}`;
+    : learnedRule
+      ? `learned:${learnedRule.id}`
+      : gateReason
+        ? gateReason
+        : DECISION_RANK[policyDecision.decision] > DECISION_RANK[classification.decision]
+          ? `policy:${policyDecision.ruleId}`
+          : `classifier:${classification.intention}/${classification.risk}`;
 
   const durationMs = Math.max(0, now() - startedAt);
   const result = {
@@ -181,6 +221,7 @@ export const evaluateOperation = async (
     intention: classification.intention,
     risk: classification.risk,
     confidence: classification.confidence,
+    learned: learnedRule ? { id: learnedRule.id, kind: learnedRule.kind } : null,
     classifier: {
       valid: classification.valid,
       decision: classification.decision,

@@ -20,6 +20,18 @@
       "allow": ["inspect", "test", "edit_project", "git_write", "fetch_public"],
       "max_risk": "high"
     },
+    "learn": {
+      "allow": ["inspect", "test", "edit_project", "git_write", "fetch_public"],
+      "max_risk": "high",
+      "learning": {
+        "enabled": true,
+        "exact_min": 2,
+        "always_min": 1,
+        "family_min": 5,
+        "family_max_risk": "medium",
+        "max_rules": 200
+      }
+    },
     "staging": {
       "allow": ["inspect", "test", "edit_project", "git_write", "fetch_public"],
       "ask": ["deploy", "system_change"],

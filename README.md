@@ -87,7 +87,7 @@ so the same Go key is reused without copying it into the plugin config.
 | `contextConfidence` | `JEV_CONTEXT_MIN_CONFIDENCE` | `0.6` | Minimum confidence for an inferred context |
 | `actions` | `JEV_ACTIONS` | `shell,edit,webfetch,external_directory,read` | Actions to review |
 | `readonly` | `JEV_READONLY` | `true` | Allow proved read-only shell, `read` and `external_directory` operations without Jev |
-| `environment` | `JEV_ENVIRONMENT` | `unknown` | `dev`, `staging` or `prod`; anything else is `unknown` |
+| `environment` | `JEV_ENVIRONMENT` | `unknown` | `dev`, `staging`, `prod` or `learn`; anything else is `unknown` |
 | `debug` | `JEV_DEBUG` | `false` | Log decisions without secrets |
 
 Read roots are not a plugin option: the project directory comes from
@@ -213,7 +213,7 @@ Environment is explicit first. Declare it with the `environment` option or
 }
 ```
 
-When that value is `dev`, `staging` or `prod`, it always wins and the session
+When that value is `dev`, `staging`, `prod` or `learn`, it always wins and the session
 context is not consulted. When it is left at the default `unknown`, the plugin
 infers it from the session conversation (`src/context/`), passes the inferred
 environment to the evaluation and audit, and adds the context version to the
@@ -232,6 +232,16 @@ Policy file: `~/.config/opencode-jev-approvals/policy.json` (override with
 `JEV_POLICY_FILE`). Copy `policy.example.json` to start. Audit:
 `~/.local/state/opencode-jev-approvals/audit.jsonl` (override with
 `JEV_AUDIT_FILE`).
+
+Learned rules live apart in `~/.config/opencode-jev-approvals/learned.json`
+(override with `JEV_LEARNED_FILE`). `policy.example.json` gives the `learn`
+environment the same rights as `dev` plus a `learning` block. Run
+`node scripts/learn.mjs` to promote, `--status` to inspect and
+`--revoke <id>` to drop a rule. A rule only stops the prompt: the static safety
+floor, the environment risk cap, the learning risk cap and the classifier
+confidence still run, and Jev is still called. Commands with a secret pattern,
+`$(`, a backtick, `..`, a wrapper, a DENY decision or a failed classifier are
+never learned; a refusal removes an exact rule and demotes a family one.
 
 Without a valid policy file the plugin keeps its previous threshold behaviour,
 unchanged. Policy-only decisions without a Jev key are **not** implemented:
@@ -279,5 +289,8 @@ intent reset, cache invalidation, fail-closed, no conversation leakage).
   wins and skips the inference.
 - Saved approvals are OpenCode's own patterns. Review broad patterns before
   accepting them.
-- The plugin does not create permanent grants of its own. That is deliberate:
-  the user's explicit "Always allow" is the only durable learning signal.
+- Learned rules are opt-in (`environment: "learn"` + `learning.enabled`) and
+  removable with `--revoke` or by deleting `learned.json`. They never widen a
+  control: they only stop a prompt after the usual gates pass. In every other
+  environment, the user's explicit "Always allow" remains the only durable
+  signal.

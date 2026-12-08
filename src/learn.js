@@ -215,7 +215,7 @@ export const buildReport = ({ lines, policy = null }) => {
       reject: group.reject,
     };
 
-    if (!["dev", "staging", "prod"].includes(environment)) {
+    if (!["dev", "staging", "prod", "learn"].includes(environment)) {
       blocked.push({ ...candidate, reason: "environnement non résolu" });
       continue;
     }
@@ -262,7 +262,7 @@ export const buildReport = ({ lines, policy = null }) => {
       reject: type.reject,
       risk: [...type.risks].reduce(worstRisk, "unknown"),
     };
-    if (!["dev", "staging", "prod"].includes(type.environment)) {
+    if (!["dev", "staging", "prod", "learn"].includes(type.environment)) {
       blocked.push({ ...candidate, reason: "environnement non résolu" });
       continue;
     }

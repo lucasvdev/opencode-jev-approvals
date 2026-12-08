@@ -7,11 +7,13 @@ import { createJevContextProvider } from "./context/provider.js";
 import { resolveConfig } from "./config.js";
 import {
   DEFAULT_AUDIT_FILE,
+  DEFAULT_LEARNED_FILE,
   DEFAULT_POLICY_FILE,
   loadPolicy,
 } from "./config/load.js";
 import { createFileSink } from "./debug.js";
 import { createJevClient } from "./jev.js";
+import { loadLearned } from "./learning.js";
 import { createPermissionHandler } from "./permission.js";
 import { DEFAULT_POLICY } from "./policy/policy.js";
 
@@ -186,6 +188,16 @@ export const createPlugin = (dependencies = {}) => {
         policyWarning = `[jev-approvals] policy load failed (${message}); using DEFAULT_POLICY`;
       }
 
+      // Learned rules are optional: an absent or broken file only loses the
+      // shortcuts, it never changes a decision by itself.
+      const learnedFile = process.env.JEV_LEARNED_FILE || DEFAULT_LEARNED_FILE;
+      let learned = [];
+      try {
+        learned = (await loadLearned({ filePath: learnedFile })).rules;
+      } catch {
+        learned = [];
+      }
+
       const debugFile = process.env.JEV_DEBUG_FILE || DEFAULT_DEBUG_FILE;
       const pluginLogger = withFileSink(
         logger,
@@ -214,6 +226,7 @@ export const createPlugin = (dependencies = {}) => {
               environment: config.environment ?? "unknown",
               modelVersion: config.model,
               contextManager,
+              learned,
             }
           : {}),
         logger: pluginLogger,

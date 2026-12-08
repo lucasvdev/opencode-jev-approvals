@@ -12,6 +12,13 @@ export const DEFAULT_POLICY_FILE = path.join(
   "policy.json",
 );
 
+export const DEFAULT_LEARNED_FILE = path.join(
+  os.homedir(),
+  ".config",
+  "opencode-jev-approvals",
+  "learned.json",
+);
+
 export const DEFAULT_AUDIT_FILE = path.join(
   os.homedir(),
   ".local",

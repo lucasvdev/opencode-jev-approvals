@@ -4,11 +4,12 @@ import {
   permissionCacheKey,
   decide,
 } from "./decision.js";
-import { evaluateOperation } from "./evaluate.js";
+import { allowConfidenceFor, evaluateOperation } from "./evaluate.js";
+import { learningConfigFor, matchLearnedRule } from "./learning.js";
 import { evaluatePolicy } from "./policy/policy.js";
 import { isReadonlyEvent } from "./readonly.js";
 
-const ENVIRONMENTS = new Set(["dev", "staging", "prod"]);
+const ENVIRONMENTS = new Set(["dev", "staging", "prod", "learn"]);
 
 /**
  * Short policy label: the rule id alone is not readable in a prompt.
@@ -65,9 +66,13 @@ const describeCore = (result, environment) => {
     };
   }
   if (reason === "low_confidence") {
+    // The bar depends on the risk: low 0.45, medium 0.60, high/critical never.
+    const required = allowConfidenceFor(risk);
     return {
       source: "classifier",
-      reason: `confidence ${Number(result.confidence ?? 0).toFixed(2)} < 0.60`,
+      reason: `confidence ${Number(result.confidence ?? 0).toFixed(2)} < ${
+        required === null ? "never" : required.toFixed(2)
+      }`,
     };
   }
   if (reason === "non_shell") {
@@ -131,6 +136,7 @@ const describeCore = (result, environment) => {
  * @param {string} [input.modelVersion]
  * @param {{ get: (sessionID: string) => Promise<unknown> } | undefined} [input.contextManager]
  * @param {string[]} [input.readRoots] project cwd roots; [] means none known
+ * @param {any[]} [input.learned] active learned rules for the learn environment
  * @param {Pick<Console, "info" | "warn">} [input.logger]
  * @returns {(event: import("./types.js").PermissionEvent) => Promise<void>}
  */
@@ -149,6 +155,7 @@ export const createPermissionHandler = ({
   modelVersion = "unknown",
   contextManager,
   readRoots,
+  learned = [],
   logger = console,
 }) => {
   const coreActive = Boolean(policy);
@@ -331,6 +338,17 @@ export const createPermissionHandler = ({
       }
     }
 
+    // A learned rule must be re-evaluated, never served from cache: the
+    // classifier and every control still run on every learned decision.
+    const learning = learningConfigFor(policy, resolved.environment);
+    const learnedMatch = learning.enabled
+      ? matchLearnedRule(learned, {
+          action: event.action,
+          resources: event.resources,
+          environment: resolved.environment,
+        })
+      : null;
+
     const key = permissionCacheKey(event, {
       environment: resolved.environment,
       policyVersion:
@@ -339,7 +357,9 @@ export const createPermissionHandler = ({
       contextVersion: resolved.contextVersion,
     });
 
-    const cached = /** @type {object | undefined} */ (cache.get(key));
+    const cached = learnedMatch
+      ? undefined
+      : /** @type {object | undefined} */ (cache.get(key));
     if (cached) {
       let decision = /** @type {string} */ (cached.decision);
       const written = await recordCoreAudit(event, cached, {
@@ -368,6 +388,7 @@ export const createPermissionHandler = ({
       policy,
       audit,
       modelVersion,
+      learned,
     });
 
     let decision = result.decision;
@@ -380,7 +401,8 @@ export const createPermissionHandler = ({
 
     applyCoreDecision(event, { ...result, decision }, resolved);
 
-    if (!audit || result.audit?.written) {
+    // A learned ALLOW is never cached, so Jev keeps being asked.
+    if ((!audit || result.audit?.written) && !result.learned) {
       cache.set(key, { ...result, decision });
     }
 

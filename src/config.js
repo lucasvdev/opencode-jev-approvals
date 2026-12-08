@@ -18,7 +18,7 @@ export const DEFAULT_ACTIONS = Object.freeze([
   "read",
 ]);
 
-export const ENVIRONMENTS = Object.freeze(["dev", "staging", "prod"]);
+export const ENVIRONMENTS = Object.freeze(["dev", "staging", "prod", "learn"]);
 
 const KEY_ENV_NAMES = ["OPENCODE_GO_API_KEY", "TYPESAFE_API_KEY"];
 
@@ -80,7 +80,7 @@ const nonEmptyString = (value) => {
 
 /**
  * @param {unknown} value
- * @returns {"dev" | "staging" | "prod" | "unknown"}
+ * @returns {"dev" | "staging" | "prod" | "learn" | "unknown"}
  */
 const environmentValue = (value) => {
   const environment = nonEmptyString(value)?.toLowerCase();
