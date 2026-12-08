@@ -17,17 +17,13 @@ export const describeReason = (reason) => {
   if (value.startsWith("classifier_failure:")) {
     return `classifier failed: ${value.slice("classifier_failure:".length)}`;
   }
-  if (value.startsWith("safety_floor:")) {
-    return `safety floor: ${value.slice("safety_floor:".length)}`;
-  }
   return value || "held";
 };
 
 /**
  * Permission hook. Only events OpenCode resolved to `ask` are reviewed; an
  * `allow` or `deny` is never rewritten. Every reviewed operation goes through
- * the Jev classifier; its risk decides, except for a classifier deny/sandbox
- * and the static shell floor.
+ * the Jev classifier; its risk decides, except for a classifier deny/sandbox.
  *
  * @param {object} input
  * @param {{ classify: (request: import("./types.js").OperationRequest) => Promise<unknown> } | undefined} input.classifier

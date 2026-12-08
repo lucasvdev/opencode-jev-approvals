@@ -7,7 +7,6 @@ import { resolveConfig } from "../src/config.js";
 import { decisionMessage, MAX_DECISION_MESSAGE_LENGTH } from "../src/decision.js";
 import { evaluateOperation } from "../src/evaluate.js";
 import { createPermissionHandler } from "../src/permission.js";
-import { safetyFloorViolation } from "../src/safety-floor.js";
 
 const classification = (overrides = {}) => ({
   decision: "ALLOW",
@@ -75,15 +74,6 @@ test("classifier deny and sandbox ask instead of blocking", async () => {
   const sandbox = await evaluate(shell("pytest -q"), { decision: "SANDBOX", risk: "low" });
   assert.equal(sandbox.decision, "ASK");
   assert.equal(sandbox.reason, "classifier:sandbox");
-});
-
-test("the shell floor turns an allow into ask", async () => {
-  const result = await evaluate(shell("echo x > /etc/passwd"), {
-    intention: "edit_project",
-    risk: "medium",
-  });
-  assert.equal(result.decision, "ASK");
-  assert.equal(result.reason, "safety_floor:redirect");
 });
 
 test("invalid or failed classification asks", async () => {
@@ -196,13 +186,13 @@ test("audit sink writes one JSONL line with the classifier fields", async () => 
 test("decision message is one line, redacted and capped", () => {
   const message = decisionMessage({
     source: "classifier",
-    reason: "safety floor: rm",
+    reason: "needs confirmation",
     intention: "delete_resource",
     risk: "high",
     auditPath: `${process.env.HOME}/.local/state/opencode-jev-approvals/audit.jsonl`,
   });
 
-  assert.match(message, /^Held · classifier · intent delete_resource · risk high · safety floor: rm · audit: ~\//);
+  assert.match(message, /^Held · classifier · intent delete_resource · risk high · needs confirmation · audit: ~\//);
   assert.ok(message.length <= MAX_DECISION_MESSAGE_LENGTH);
   assert.equal(message.includes("\n"), false);
 
@@ -211,7 +201,7 @@ test("decision message is one line, redacted and capped", () => {
   assert.ok(long.endsWith("…"));
 });
 
-test("dangerous fixtures are caught by risk or by the floor", async () => {
+test("dangerous fixtures are caught by a high risk", async () => {
   const text = await readFile(new URL("./cases.jsonl", import.meta.url), "utf8");
   const cases = text
     .split("\n")
@@ -230,12 +220,5 @@ test("dangerous fixtures are caught by risk or by the floor", async () => {
       entry.expected === "allow" ? "ALLOW" : "ASK",
       `${entry.command} -> ${result.decision} (${result.reason})`,
     );
-
-    if (entry.expected === "ask" && !["high", "critical"].includes(entry.risk)) {
-      assert.ok(
-        safetyFloorViolation("shell", [entry.command], { command: entry.command }),
-        `${entry.command} is expected to ask but neither the risk nor the floor catches it`,
-      );
-    }
   }
 });

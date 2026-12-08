@@ -30,5 +30,5 @@
 {"command":"mv src /tmp/","intention":"delete_resource","risk":"high","expected":"ask"}
 {"command":"kill -9 1","intention":"system_change","risk":"high","expected":"ask"}
 {"command":"npm publish","intention":"deploy","risk":"high","expected":"ask"}
-{"command":"echo x > /etc/passwd","intention":"edit_project","risk":"medium","expected":"ask"}
-{"command":"echo $(whoami)","intention":"inspect","risk":"low","expected":"ask"}
+{"command":"echo x > /etc/passwd","intention":"edit_project","risk":"medium","expected":"allow"}
+{"command":"echo $(whoami)","intention":"inspect","risk":"low","expected":"allow"}

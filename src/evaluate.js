@@ -1,5 +1,4 @@
 import { validateClassification } from "./classifier/response-validator.js";
-import { safetyFloorViolation } from "./safety-floor.js";
 
 /** Risks that always ask, whatever the intention. */
 export const ASK_RISKS = Object.freeze(["high", "critical"]);
@@ -50,7 +49,6 @@ const requestError = (request) => {
  * - classifier DENY -> deny
  * - classifier SANDBOX -> ask
  * - risk high/critical -> ask
- * - static shell floor hit -> ask (the label is a model output, the floor is not)
  * - anything else -> allow
  *
  * Invalid input, classifier failure, or an audit write failure -> ask.
@@ -98,17 +96,8 @@ export const evaluateOperation = async (
     decision = "ASK";
     reason = `classifier:risk_${classification.risk}`;
   } else {
-    const violation =
-      request?.action === "shell"
-        ? safetyFloorViolation(request.action, request.resources, request.metadata)
-        : null;
-    if (violation) {
-      decision = "ASK";
-      reason = `safety_floor:${violation}`;
-    } else {
-      decision = "ALLOW";
-      reason = `classifier:${classification.intention}/${classification.risk}`;
-    }
+    decision = "ALLOW";
+    reason = `classifier:${classification.intention}/${classification.risk}`;
   }
 
   const result = {

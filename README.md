@@ -9,8 +9,6 @@ to `ask` is classified once, and its risk decides.
 - Risk `high` or `critical` → the user is asked.
 - Classifier `DENY` or `SANDBOX` → the user is asked; the plugin never denies by
   itself, so the decision stays with the user.
-- The static shell floor turns a destructive shell shape into `ask` even when
-  the model labelled it low risk.
 - Classifier unavailable, timeout, malformed answer, or a failed audit write
   on an `ALLOW` → stays `ask`. The plugin never silently allows an unchecked
   action.
@@ -59,14 +57,8 @@ The classifier answers with four values: `decision`, `intention`, `risk` and
 | `DENY` | `ask` |
 | `SANDBOX` | `ask` |
 | risk `high` / `critical` | `ask` |
-| risk `low` / `medium` and no shell floor hit | `allow` |
+| risk `low` / `medium` | `allow` |
 | failure, invalid answer, audit write failed | `ask` |
-
-The shell floor (`src/safety-floor.js`) catches `rm`, `mv`, `dd`, `mkfs`,
-`chmod`, `kill`, `git push/reset/clean`, `docker rm/stop/prune/exec`,
-`kubectl`/`az`/`terraform` writes, unsafe redirections, command substitution,
-pipes into a shell, and writing `curl`/`wget`/SQL. A hit becomes `ask`
-whatever the model said. Options such as `docker run --rm` do not match.
 
 Prompt message on a hold, one line, at most 140 characters, redacted:
 
@@ -129,8 +121,7 @@ The decisions themselves go to
 
 `test/cases.jsonl` lists commands with the expected decision and the expected
 classifier label. `test/core.test.js` replays it offline against the decision
-rule and the shell floor; a case expected to `ask` with a low/medium risk must
-be caught by the floor.
+rule.
 
 Evaluate the real classifier against the same file:
 
@@ -151,9 +142,7 @@ docker compose run --rm test
 
 - The classifier sees `action`, `resources` and `metadata`, never the
   conversation. A risky action that is fine in context can still ask.
-- A model label is not a proof: a destructive command misclassified `low` runs
-  unless the shell floor recognises its shape.
+- A model label is not a proof: a destructive command misclassified `low` runs.
 - `confidence` is logged but does not gate the decision: only `deny`,
   `sandbox` and the risk level do.
-- `webfetch` and non-shell actions are judged on intention and risk, with no
-  static floor.
+- `webfetch` and non-shell actions are judged on intention and risk only.
