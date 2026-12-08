@@ -14,6 +14,31 @@
  * @property {RegExp} [write]
  */
 
+/** Output redirection: operator plus optional target token. */
+const REDIRECT = /(\d?>>?)(?!&)\s*("[^"]*"|'[^']*'|[^\s;&|<>()]+)?/g;
+
+/** A target whose write cannot destroy anything outside /tmp or /dev/null. */
+const SAFE_TARGET = /^(?:\/dev\/null|\/tmp\/[A-Za-z0-9._/-]+)$/;
+
+const unquote = (raw) => raw.replace(/^("|')(.*)\1$/, "$2");
+
+/**
+ * @param {string} text
+ * @returns {{ text: string, unsafe: boolean }} text with safe redirects removed
+ */
+const stripSafeRedirects = (text) => {
+  // &> and >| hide the target from REDIRECT: keep them blocking.
+  if (/&>>?|\|&|>\|/.test(text)) return { text, unsafe: true };
+  let unsafe = false;
+  const stripped = text.replace(REDIRECT, (match, _operator, rawTarget) => {
+    const target = rawTarget ? unquote(rawTarget) : "";
+    if (target && !target.includes("..") && SAFE_TARGET.test(target)) return " ";
+    unsafe = true;
+    return match;
+  });
+  return { text: stripped, unsafe };
+};
+
 /** @type {Rule[]} */
 const RULES = [
   { reason: "rm", pattern: /\brm\b/ },
@@ -71,8 +96,11 @@ export const safetyFloorViolation = (action, resources, metadata) => {
       ? /** @type {{ command: unknown }} */ (metadata).command
       : undefined;
   if (typeof command === "string") parts.push(command);
-  const text = parts.join("\n");
-  if (text.length === 0) return null;
+  const joined = parts.join("\n");
+  if (joined.length === 0) return null;
+
+  const { text, unsafe } = stripSafeRedirects(joined);
+  if (unsafe) return "redirect";
 
   for (const rule of RULES) {
     if (!rule.pattern.test(text)) continue;

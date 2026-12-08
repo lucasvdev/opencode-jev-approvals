@@ -156,6 +156,38 @@ test("#1 plancher : motifs destructeurs et exécutants détectés", () => {
   }
 });
 
+test("#1b redirection sûre vers /dev/null ou /tmp seulement", () => {
+  for (const command of [
+    "docker compose logs api > /tmp/api.log",
+    "kubectl get pods > /tmp/pods.txt",
+    "cat file 2>/dev/null",
+    "echo x >/tmp/x",
+    "echo x >> /tmp/x.log",
+    "grep -r timeout src/ 2>/dev/null > /tmp/grep.log",
+  ]) {
+    assert.equal(
+      safetyFloorViolation("shell", [command], {}),
+      null,
+      `wrongly blocked: ${command}`,
+    );
+  }
+
+  for (const command of [
+    "echo x > /etc/passwd",
+    "echo x > /tmp/x && rm -rf y",
+    "echo x > /tmp/../etc/passwd",
+    "echo x > /tmp/$(whoami)",
+    "echo x &> /tmp/x",
+    "echo x > out.txt",
+  ]) {
+    assert.notEqual(
+      safetyFloorViolation("shell", [command], {}),
+      null,
+      `not blocked: ${command}`,
+    );
+  }
+});
+
 test("#2 max_risk absent d'un bloc allow vaut low : un risque critical → ASK", async () => {
   const policy = {
     version: "no-max-risk",
