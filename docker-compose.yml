@@ -4,4 +4,4 @@ services:
     working_dir: /app
     volumes:
       - .:/app
-    command: sh -c "node --test test/*.test.js"
+    command: sh -c "npm test --silent"

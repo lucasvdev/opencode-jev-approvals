@@ -36,6 +36,10 @@ test("prompt is versioned, enumerates answers and marks resources as untrusted",
   assert.equal(body.questions.risk.type, "choice");
   assert.equal(body.questions.confidence.type, "noul");
   assert.match(body.state.instructions, /not how cautious/);
+  assert.match(body.questions.intention.criteria.inspect, /Read-only work/);
+  assert.match(body.questions.intention.criteria.test, /compose test service/);
+  assert.match(body.questions.risk.criteria.medium, /project-scoped/);
+  assert.match(body.questions.decision.criteria.SANDBOX, /does not already provide/);
 });
 
 test("Jev classifier reuses client.request and maps answers", async () => {
@@ -78,6 +82,80 @@ test("Jev classifier rejects a payload without answers", async () => {
   });
 
   await assert.rejects(() => classifier.classify(request), /no answers/);
+});
+
+test("classifier logs each call and answer for later learning", async () => {
+  const entries = [];
+  let clock = 1000;
+  const classifier = createJevClassifier({
+    client: {
+      request: async () => ({
+        answers: {
+          decision: { choice: "ASK" },
+          intention: { choice: "deploy" },
+          risk: { choice: "high" },
+          confidence: { noul: 0.8 },
+        },
+      }),
+    },
+    model: "jev-1.14",
+    log: {
+      record: async (entry) => {
+        entries.push(entry);
+        return true;
+      },
+    },
+    now: () => (clock += 5),
+  });
+
+  await classifier.classify(request);
+
+  assert.equal(entries.length, 1);
+  const entry = entries[0];
+  assert.equal(entry.type, "classifier_call");
+  assert.equal(entry.session, "ses_1");
+  assert.equal(entry.action, "shell");
+  assert.equal(entry.environment, "dev");
+  assert.equal(entry.model, "jev-1.14");
+  assert.deepEqual(entry.classification, {
+    decision: "ASK",
+    intention: "deploy",
+    risk: "high",
+    confidence: 0.8,
+  });
+  assert.equal(
+    entry.request.state.operation.untrusted_resources.content[0],
+    "python3 scripts/build.py",
+  );
+  assert.ok(entry.durationMs >= 0);
+});
+
+test("classifier logs a failure with a stable label, never the raw message", async () => {
+  const entries = [];
+  const failure = Object.assign(new Error("GET https://leak.test?token=abc"), {
+    code: "timeout",
+  });
+  const classifier = createJevClassifier({
+    client: {
+      request: async () => {
+        throw failure;
+      },
+    },
+    model: "jev-1.14",
+    log: {
+      record: async (entry) => {
+        entries.push(entry);
+        return true;
+      },
+    },
+  });
+
+  await assert.rejects(() => classifier.classify(request), /leak\.test/);
+
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].type, "classifier_error");
+  assert.equal(entries[0].error, "timeout");
+  assert.equal(JSON.stringify(entries[0]).includes("leak.test"), false);
 });
 
 test("validator accepts a JSON string answer", () => {

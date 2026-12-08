@@ -3,13 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Jev-assisted permission approvals for OpenCode, with OpenCode saved-approval learning.",
+  "description": "Jev-assisted permission approvals for OpenCode: a classifier that asks on risky commands.",
   "exports": {
     ".": "./src/index.js"
   },
   "scripts": {
-    "test": "node --test test/*.test.js",
-    "probe": "node scripts/probe.js"
+    "test": "node --test test/core.test.js test/classifier.test.js test/jev.test.js",
+    "eval": "node scripts/eval-classifier.mjs"
   },
   "engines": {
     "node": ">=20"

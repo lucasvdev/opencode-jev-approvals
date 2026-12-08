@@ -41,7 +41,9 @@ const stripSafeRedirects = (text) => {
 
 /** @type {Rule[]} */
 const RULES = [
-  { reason: "rm", pattern: /\brm\b/ },
+  // `(?<![\w-])` keeps options such as `docker run --rm` out of the floor;
+  // `/bin/rm` still matches.
+  { reason: "rm", pattern: /(?<![\w-])rm\b/ },
   { reason: "mv", pattern: /\bmv\b/ },
   { reason: "dd", pattern: /\bdd\b/ },
   { reason: "mkfs", pattern: /\bmkfs(?:\.\w+)?\b/ },
@@ -50,7 +52,10 @@ const RULES = [
   { reason: "kill", pattern: /\bkill\b/ },
   { reason: "systemctl", pattern: /\bsystemctl\b/ },
   { reason: "git_write", pattern: /\bgit\b[^\n]*\b(?:push|reset|clean)\b/ },
-  { reason: "docker_write", pattern: /\bdocker\b[^\n]*\b(?:rm|rmi|stop|prune|exec)\b/ },
+  {
+    reason: "docker_write",
+    pattern: /\bdocker\b[^\n]*(?<![\w-])(?:rm|rmi|stop|prune|exec)\b/,
+  },
   {
     reason: "kubectl_write",
     pattern: /\bkubectl\b[^\n]*\b(?:delete|apply|patch|scale|exec)\b/,

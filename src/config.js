@@ -4,12 +4,7 @@ import path from "node:path";
 
 export const DEFAULT_ENDPOINT = "https://opencode.ai/inference/go/systemone/v1/systemone";
 export const DEFAULT_MODEL = "jev-1.14";
-export const DEFAULT_THRESHOLD = 0.6;
 export const DEFAULT_TIMEOUT_MS = 8000;
-export const DEFAULT_CACHE_TTL_MS = 300000;
-export const DEFAULT_CONTEXT_TTL_MS = 300000;
-export const DEFAULT_CONTEXT_MIN_MESSAGES = 6;
-export const DEFAULT_CONTEXT_CONFIDENCE = 0.6;
 export const DEFAULT_ACTIONS = Object.freeze([
   "shell",
   "edit",
@@ -18,7 +13,9 @@ export const DEFAULT_ACTIONS = Object.freeze([
   "read",
 ]);
 
-export const ENVIRONMENTS = Object.freeze(["dev", "staging", "prod", "learn"]);
+export const STATE_DIR = path.join(os.homedir(), ".local", "state", "opencode-jev-approvals");
+export const DEFAULT_AUDIT_FILE = path.join(STATE_DIR, "audit.jsonl");
+export const DEFAULT_CLASSIFIER_LOG_FILE = path.join(STATE_DIR, "classifier.jsonl");
 
 const KEY_ENV_NAMES = ["OPENCODE_GO_API_KEY", "TYPESAFE_API_KEY"];
 
@@ -29,18 +26,6 @@ const KEY_ENV_NAMES = ["OPENCODE_GO_API_KEY", "TYPESAFE_API_KEY"];
 const finiteNumber = (value) => {
   const number = typeof value === "number" ? value : Number(value);
   return Number.isFinite(number) ? number : null;
-};
-
-/**
- * @param {unknown} value
- * @param {number} fallback
- * @param {number} min
- * @param {number} max
- * @returns {number}
- */
-const numberInRange = (value, fallback, min, max) => {
-  const number = finiteNumber(value);
-  return number !== null && number >= min && number <= max ? number : fallback;
 };
 
 /**
@@ -76,15 +61,6 @@ const nonEmptyString = (value) => {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-};
-
-/**
- * @param {unknown} value
- * @returns {"dev" | "staging" | "prod" | "learn" | "unknown"}
- */
-const environmentValue = (value) => {
-  const environment = nonEmptyString(value)?.toLowerCase();
-  return ENVIRONMENTS.includes(environment) ? environment : "unknown";
 };
 
 /**
@@ -197,58 +173,23 @@ export const resolveConfig = async ({
         ? "file"
         : null;
 
-  const threshold = numberInRange(
-    options.threshold ?? env.JEV_THRESHOLD,
-    DEFAULT_THRESHOLD,
-    0,
-    1,
-  );
-  const timeoutMs = positiveInteger(
-    options.timeoutMs ?? env.JEV_TIMEOUT_MS,
-    DEFAULT_TIMEOUT_MS,
-  );
-  const cacheTtlMs = positiveInteger(
-    options.cacheTtlMs ?? env.JEV_CACHE_TTL_MS,
-    DEFAULT_CACHE_TTL_MS,
-  );
-  const actions = actionList(
-    options.actions ?? env.JEV_ACTIONS,
-    DEFAULT_ACTIONS,
-  );
-  const contextTtlMs = positiveInteger(
-    options.contextTtlMs ?? env.JEV_CONTEXT_TTL_MS,
-    DEFAULT_CONTEXT_TTL_MS,
-  );
-  const contextMinMessages = positiveInteger(
-    options.contextMinMessages ?? env.JEV_CONTEXT_MIN_MESSAGES,
-    DEFAULT_CONTEXT_MIN_MESSAGES,
-  );
-  const contextConfidence = numberInRange(
-    options.contextConfidence ?? env.JEV_CONTEXT_MIN_CONFIDENCE,
-    DEFAULT_CONTEXT_CONFIDENCE,
-    0,
-    1,
-  );
-  const debug = booleanValue(options.debug ?? env.JEV_DEBUG, false);
-  const readonly = booleanValue(options.readonly ?? env.JEV_READONLY, true);
-  const environment = environmentValue(
-    options.environment ?? env.JEV_ENVIRONMENT,
-  );
-
   return {
     endpoint,
     model,
     apiKey,
     keySource,
-    threshold,
-    timeoutMs,
-    cacheTtlMs,
-    contextTtlMs,
-    contextMinMessages,
-    contextConfidence,
-    actions: new Set(actions),
-    debug,
-    readonly,
-    environment,
+    timeoutMs: positiveInteger(
+      options.timeoutMs ?? env.JEV_TIMEOUT_MS,
+      DEFAULT_TIMEOUT_MS,
+    ),
+    actions: new Set(actionList(options.actions ?? env.JEV_ACTIONS, DEFAULT_ACTIONS)),
+    debug: booleanValue(options.debug ?? env.JEV_DEBUG, false),
+    classifierLog: booleanValue(
+      options.classifierLog ?? env.JEV_CLASSIFIER_LOG,
+      true,
+    ),
+    auditFile: nonEmptyString(env.JEV_AUDIT_FILE) ?? DEFAULT_AUDIT_FILE,
+    classifierLogFile:
+      nonEmptyString(env.JEV_CLASSIFIER_LOG_FILE) ?? DEFAULT_CLASSIFIER_LOG_FILE,
   };
 };

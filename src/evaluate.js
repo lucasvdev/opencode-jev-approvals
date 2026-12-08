@@ -1,113 +1,73 @@
 import { validateClassification } from "./classifier/response-validator.js";
-import {
-  DECISION_RANK,
-  DEFAULT_POLICY,
-  combineDecisions,
-  evaluatePolicy,
-  maxRiskFor,
-  riskAllowed,
-} from "./policy/policy.js";
-import { learningConfigFor, matchLearnedRule } from "./learning.js";
 import { safetyFloorViolation } from "./safety-floor.js";
 
-// Confidence is only one lock: it must clear a bar proportional to the risk.
-// A routine read at 0.49 is fine; a deployment never is, whatever the score.
-export const ALLOW_CONFIDENCE_BY_RISK = Object.freeze({
-  low: 0.45,
-  medium: 0.6,
-});
+/** Risks that always ask, whatever the intention. */
+export const ASK_RISKS = Object.freeze(["high", "critical"]);
 
 /**
- * Required confidence for ALLOW, or null when no confidence can authorize.
- *
- * @param {string} risk
- * @returns {number | null}
+ * @param {unknown} error
+ * @returns {string}
  */
-export const allowConfidenceFor = (risk) =>
-  Object.hasOwn(ALLOW_CONFIDENCE_BY_RISK, risk)
-    ? ALLOW_CONFIDENCE_BY_RISK[risk]
-    : null;
+const failureLabel = (error) => {
+  if (error && typeof error === "object") {
+    const value = /** @type {Record<string, unknown>} */ (error);
+    const code = value.code;
+    if (typeof code === "string" && code.length > 0 && code.length <= 40) return code;
+    const name = value.name;
+    if (typeof name === "string" && name.length > 0 && name.length <= 40) return name;
+  }
+  return "error";
+};
+
+/**
+ * @param {string} reason
+ * @returns {{ valid: false, decision: "ASK", intention: "unknown", risk: "high", confidence: 0, reason: string }}
+ */
+const failedClassification = (reason) => ({
+  valid: false,
+  decision: "ASK",
+  intention: "unknown",
+  risk: "high",
+  confidence: 0,
+  reason,
+});
 
 /**
  * @param {unknown} request
  * @returns {string | null}
  */
 const requestError = (request) => {
-  if (!request || typeof request !== "object") return "missing_request";
-  const value = /** @type {Record<string, unknown>} */ (request);
-  if (typeof value.action !== "string" || value.action.length === 0) {
-    return "missing_action";
-  }
-  if (
-    !Array.isArray(value.resources) ||
-    value.resources.length === 0 ||
-    !value.resources.every((entry) => typeof entry === "string")
-  ) {
-    return "missing_resources";
-  }
+  if (!request || typeof request !== "object") return "invalid_request";
+  const typed = /** @type {Record<string, unknown>} */ (request);
+  if (typeof typed.action !== "string" || typed.action.length === 0) return "invalid_action";
+  if (!Array.isArray(typed.resources) || typed.resources.length === 0) return "invalid_resources";
   return null;
 };
 
 /**
- * @param {import("./classifier/response-validator.js").Classification["reason"]} error
- * @returns {import("./classifier/response-validator.js").Classification}
- */
-const failedClassification = (error) => ({
-  valid: false,
-  decision: "ASK",
-  intention: "unknown",
-  risk: "high",
-  confidence: 0,
-  reason: error,
-});
-
-/**
- * Turn any provider exception into a stable failure label. Never keep the
- * raw error text: it can carry a URL, a command or a credential.
+ * Decide one operation from the classifier alone.
  *
- * @param {unknown} error
- * @returns {string}
- */
-const failureLabel = (error) => {
-  const code =
-    error && typeof error === "object" && "code" in error
-      ? String(/** @type {{ code: unknown }} */ (error).code)
-      : "";
-  if (code === "timeout") return "timeout";
-  if (code === "network" || code === "http") return "provider_unavailable";
-  return "provider_error";
-};
-
-/**
- * Pure decision core: classify → validate → policy → audit.
+ * - classifier DENY -> deny
+ * - classifier SANDBOX -> ask
+ * - risk high/critical -> ask
+ * - static shell floor hit -> ask (the label is a model output, the floor is not)
+ * - anything else -> allow
+ *
+ * Invalid input, classifier failure, or an audit write failure -> ask.
  *
  * @param {import("./types.js").OperationRequest} request
- * @param {object} deps
- * @param {{ classify: (request: import("./types.js").OperationRequest, options?: { signal?: AbortSignal }) => Promise<unknown> }} deps.classifier
- * @param {Record<string, unknown>} [deps.policy]
- * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> }} [deps.audit]
- * @param {string} [deps.modelVersion]
- * @param {any[]} [deps.learned] active learned rules (never a control bypass)
- * @param {() => number} [deps.now]
- * @returns {Promise<object>}
+ * @param {object} options
+ * @param {{ classify: (request: import("./types.js").OperationRequest) => Promise<unknown> } | undefined} options.classifier
+ * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> } | undefined} [options.audit]
+ * @param {string} [options.modelVersion]
+ * @param {() => number} [options.now]
+ * @returns {Promise<Record<string, any>>}
  */
 export const evaluateOperation = async (
   request,
-  {
-    classifier,
-    policy = DEFAULT_POLICY,
-    audit,
-    modelVersion = "unknown",
-    learned = [],
-    now = Date.now,
-  },
+  { classifier, audit, modelVersion = "unknown", now = Date.now } = {},
 ) => {
   const startedAt = now();
-  const environment =
-    request && typeof request.environment === "string" && request.environment.length > 0
-      ? request.environment
-      : "unknown";
-  const policyVersion = typeof policy.version === "string" ? policy.version : "unknown";
 
   const invalidRequest = requestError(request);
   let classification;
@@ -123,135 +83,62 @@ export const evaluateOperation = async (
     }
   }
 
-  const policyDecision = evaluatePolicy(policy, {
-    environment,
-    intention: classification.intention,
-    risk: classification.risk,
-  });
-
-  let decision = combineDecisions(classification.decision, policyDecision.decision);
+  let decision;
+  let reason;
   if (!classification.valid) {
-    decision = combineDecisions(
-      decision,
-      typeof policy.classifier_failure === "string" ? policy.classifier_failure : "ASK",
-    );
-  }
-
-  // ALLOW needs four conditions: the environment policy authorizes the
-  // intention, the static floor finds no destructive shell shape, the risk is
-  // within the environment cap, and the confidence is high enough. A
-  // non-shell action never reaches ALLOW from a model label: the model's
-  // intention is its only input, so the answer is policy or ask.
-  let gateReason = null;
-  if (decision === "ALLOW") {
-    if (request.action !== "shell") {
-      gateReason = "non_shell";
+    decision = "ASK";
+    reason = `classifier_failure:${classification.reason}`;
+  } else if (classification.decision === "DENY") {
+    decision = "ASK";
+    reason = "classifier:deny";
+  } else if (classification.decision === "SANDBOX") {
+    decision = "ASK";
+    reason = "classifier:sandbox";
+  } else if (ASK_RISKS.includes(classification.risk)) {
+    decision = "ASK";
+    reason = `classifier:risk_${classification.risk}`;
+  } else {
+    const violation =
+      request?.action === "shell"
+        ? safetyFloorViolation(request.action, request.resources, request.metadata)
+        : null;
+    if (violation) {
+      decision = "ASK";
+      reason = `safety_floor:${violation}`;
     } else {
-      const violation = safetyFloorViolation(
-        request.action,
-        request.resources,
-        request.metadata,
-      );
-      const maxRisk = maxRiskFor(policy, environment);
-      const requiredConfidence = allowConfidenceFor(classification.risk);
-      if (violation) {
-        gateReason = `safety_floor:${violation}`;
-      } else if (!riskAllowed(classification.risk, maxRisk)) {
-        gateReason = `risk_above_${maxRisk}`;
-      } else if (
-        requiredConfidence === null ||
-        classification.confidence < requiredConfidence
-      ) {
-        gateReason = "low_confidence";
-      }
-    }
-    if (gateReason) decision = "ASK";
-  }
-
-  // A learned rule only stops a prompt. It never overrides a DENY, a failed
-  // classifier, the static safety floor, the environment cap, the learning
-  // risk cap or the confidence gate; every one of them still applies here.
-  let learnedRule = null;
-  if (decision === "ASK" && request?.action === "shell") {
-    const learning = learningConfigFor(policy, environment);
-    if (learning.enabled) {
-      const match = matchLearnedRule(learned, {
-        action: request.action,
-        resources: request.resources,
-        environment,
-      });
-      if (match) {
-        const violation = safetyFloorViolation(
-          request.action,
-          request.resources,
-          request.metadata,
-        );
-        const maxRisk = maxRiskFor(policy, environment);
-        const requiredConfidence = allowConfidenceFor(classification.risk);
-        if (
-          classification.valid &&
-          !violation &&
-          riskAllowed(classification.risk, maxRisk) &&
-          riskAllowed(classification.risk, learning.family_max_risk) &&
-          requiredConfidence !== null &&
-          classification.confidence >= requiredConfidence
-        ) {
-          decision = "ALLOW";
-          learnedRule = match;
-        }
-      }
+      decision = "ALLOW";
+      reason = `classifier:${classification.intention}/${classification.risk}`;
     }
   }
 
-  const reason = !classification.valid
-    ? `classifier_failure:${classification.reason}`
-    : learnedRule
-      ? `learned:${learnedRule.id}`
-      : gateReason
-        ? gateReason
-        : DECISION_RANK[policyDecision.decision] > DECISION_RANK[classification.decision]
-          ? `policy:${policyDecision.ruleId}`
-          : `classifier:${classification.intention}/${classification.risk}`;
-
-  const durationMs = Math.max(0, now() - startedAt);
   const result = {
     decision,
     reason,
-    environment,
     intention: classification.intention,
     risk: classification.risk,
     confidence: classification.confidence,
-    learned: learnedRule ? { id: learnedRule.id, kind: learnedRule.kind } : null,
-    classifier: {
-      valid: classification.valid,
-      decision: classification.decision,
-      error: classification.valid ? null : classification.reason,
-    },
-    policy: {
-      decision: policyDecision.decision,
-      ruleId: policyDecision.ruleId,
-      version: policyVersion,
-    },
-    audit: { written: false },
-    durationMs,
   };
 
   if (audit) {
-    result.audit.written = await audit.record({
-      timestamp: new Date(now()).toISOString(),
+    const written = await audit.record({
+      timestamp: new Date().toISOString(),
       session: request?.sessionID ?? null,
       action: request?.action ?? null,
       resources: request?.resources ?? [],
-      environment,
-      intention: classification.intention,
-      risk: classification.risk,
-      decision,
-      reason,
+      intention: result.intention,
+      risk: result.risk,
+      confidence: result.confidence,
+      decision: result.decision,
+      reason: result.reason,
       modelVersion,
-      policyVersion,
-      cached: false,
-      durationMs,
+      durationMs: Math.max(0, now() - startedAt),
     });
+    // The audit is part of the trust boundary: an unwritten ALLOW becomes ask.
+    if (!written && result.decision === "ALLOW") {
+      result.decision = "ASK";
+      result.reason = "not_audited";
+    }
+    result.audit = { written };
   }
 
   return result;
