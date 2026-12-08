@@ -1,6 +1,7 @@
 // End-to-end proof of the permission hook in the real OpenCode runtime.
 //
-//   node test/e2e/run-e2e.mjs
+//   node test/e2e/run-e2e.mjs          # local fake Jev (allow + deny)
+//   node test/e2e/run-e2e.mjs --real   # real Jev endpoint (allow only)
 //
 // Requires a working `opencode` CLI and a logged-in model provider (the
 // isolated config reuses the existing data dir for model auth only; the real
@@ -24,6 +25,7 @@ const HERE = import.meta.dirname;
 const REPO = path.resolve(HERE, "../..");
 const MODEL = process.env.E2E_MODEL ?? "opencode-go/deepseek-v4.1-flash";
 const RUN_TIMEOUT_MS = Number(process.env.E2E_TIMEOUT_MS ?? 180000);
+const REAL = process.argv.includes("--real");
 const BASE = await mkdtemp(path.join("/tmp/opencode", "jev-e2e-"));
 
 const results = [];
@@ -145,6 +147,32 @@ const baseEnv = (port, policyFile, auditFile, debugFile) => ({
   JEV_DEBUG_FILE: debugFile,
 });
 
+/**
+ * Real endpoint: the plugin resolves its own key and default endpoint. The
+ * inherited environment is kept so OPENCODE_GO_API_KEY / the key file work as
+ * in normal use; only JEV_* decision inputs are set here. Never logged.
+ */
+const realEnv = (policyFile, auditFile, debugFile) => {
+  const env = {
+    ...process.env,
+    OPENCODE_CONFIG: path.join(BASE, "opencode.json"),
+    OPENCODE_CONFIG_DIR: path.join(BASE, "config"),
+    OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+    NO_COLOR: "1",
+    JEV_TIMEOUT_MS: "15000",
+    JEV_ENVIRONMENT: "dev",
+    JEV_READONLY: "0",
+    JEV_POLICY_FILE: policyFile,
+    JEV_AUDIT_FILE: auditFile,
+    JEV_DEBUG_FILE: debugFile,
+  };
+  // A fake-endpoint leftover would silently turn the real proof into a fake
+  // one; the plugin defaults then apply.
+  delete env.JEV_ENDPOINT;
+  delete env.JEV_MODEL;
+  return env;
+};
+
 const summarize = (run, marker) => ({
   exitCode: run.code,
   signal: run.signal,
@@ -189,7 +217,9 @@ try {
     }),
   );
 
-  const { child: jev, port } = await startFakeJev();
+  const { child: jev, port } = REAL
+    ? { child: null, port: 0 }
+    : await startFakeJev();
   try {
     const cases = [
       {
@@ -201,25 +231,35 @@ try {
         marker: null,
         expected: "ALLOW",
       },
-      {
-        name: "deny",
-        policy: denyPolicy,
-        command: `touch ${path.join(BASE, "deny-marker")}`,
-        message: `Use the bash tool to run exactly this command, once, and nothing else: touch ${path.join(BASE, "deny-marker")}`,
-        marker: path.join(BASE, "deny-marker"),
-        expected: "DENY",
-      },
+      ...(REAL
+        ? []
+        : [
+            {
+              name: "deny",
+              policy: denyPolicy,
+              command: `touch ${path.join(BASE, "deny-marker")}`,
+              message: `Use the bash tool to run exactly this command, once, and nothing else: touch ${path.join(BASE, "deny-marker")}`,
+              marker: path.join(BASE, "deny-marker"),
+              expected: "DENY",
+            },
+          ]),
     ];
 
     for (const testCase of cases) {
       const auditFile = path.join(BASE, `audit-${testCase.name}.jsonl`);
       await rm(auditFile, { force: true });
-      const env = baseEnv(
-        port,
-        testCase.policy,
-        auditFile,
-        path.join(BASE, `debug-${testCase.name}.log`),
-      );
+      const env = REAL
+        ? realEnv(
+            testCase.policy,
+            auditFile,
+            path.join(BASE, `debug-${testCase.name}.log`),
+          )
+        : baseEnv(
+            port,
+            testCase.policy,
+            auditFile,
+            path.join(BASE, `debug-${testCase.name}.log`),
+          );
       const run = await runOpencode(env, testCase.message);
       const audit = await readAudit(auditFile);
       const line = audit.find(
@@ -240,7 +280,10 @@ try {
         ...summary,
       });
       if (testCase.name === "allow") {
-        const ok = run.code === 0 && line?.decision === "ALLOW";
+        const ok =
+          run.code === 0 &&
+          line?.decision === "ALLOW" &&
+          run.stdout.includes("gateway-ok");
         results.push({ check: "allow case", ok });
       } else {
         const ok = line?.decision === "DENY" && !existsSync(testCase.marker);
@@ -258,7 +301,7 @@ try {
   }
 }
 
-console.log(JSON.stringify({ base: process.env.E2E_KEEP ? BASE : null, results }, null, 2));
+console.log(JSON.stringify({ real: REAL, base: process.env.E2E_KEEP ? BASE : null, results }, null, 2));
 const failed = results.some(
   (entry) => entry.fatal || entry.ok === false || entry.auditLine === null,
 );

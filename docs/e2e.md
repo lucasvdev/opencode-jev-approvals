@@ -17,7 +17,8 @@ pas joignable depuis l'isolation.
 
 ```bash
 cd /home/elva2940/Developpement/opencode-jev-approvals
-E2E_KEEP=1 node test/e2e/run-e2e.mjs
+E2E_KEEP=1 node test/e2e/run-e2e.mjs          # doublure locale : allow + deny
+E2E_KEEP=1 node test/e2e/run-e2e.mjs --real   # vrai Jev : allow seulement
 ```
 
 `E2E_KEEP=1` garde les artefacts (config isolée, audit, log du faux Jev) dans
@@ -144,7 +145,63 @@ Deuxième exécution indépendante (base `jev-e2e-dAQXlI`), mêmes résultats :
 
 Chiffre à retenir : **9–10 ms** de la décision Jev locale (aller-retour HTTP
 classifieur inclus) sur le chemin `ask → ALLOW`. Ce n'est pas la latence du
-service Jev réel : elle dépend du réseau et du modèle distant.
+service Jev réel.
+
+## Vrai Jev (`--real`)
+
+Même harnais, sans faux serveur : `JEV_ENDPOINT` et `JEV_MODEL` sont retirés
+de l'environnement, le plugin résout lui-même le vrai endpoint par défaut et
+sa clé (`OPENCODE_GO_API_KEY` ou fichier de clé), exactement comme en usage
+réel. Un seul cas, allow.
+
+```bash
+E2E_KEEP=1 node test/e2e/run-e2e.mjs --real
+```
+
+Réglages : `JEV_ENVIRONMENT=dev`, `JEV_READONLY=0`, policy
+`dev.allow: [inspect, test]`, `max_risk: high`, `JEV_TIMEOUT_MS=15000`.
+La clé n'est ni lue, ni affichée, ni copiée par le script ; le log de debug
+dit seulement `keySource: "file"`.
+
+Exécution du **2026-12-08 à 09:24:55 UTC**, base `/tmp/opencode/jev-e2e-3yQ8fO`,
+exit 0 :
+
+```json
+{
+  "real": true,
+  "case": "allow",
+  "command": "echo gateway-ok",
+  "auditLine": {
+    "timestamp": "2026-12-08T09:24:55.896Z",
+    "session": "ses_dab07a7daffetmYXkDAnIVknE0",
+    "action": "shell",
+    "resources": ["echo gateway-ok"],
+    "environment": "dev",
+    "intention": "test",
+    "risk": "low",
+    "decision": "ALLOW",
+    "reason": "classifier:test/low",
+    "modelVersion": "jev-1.14",
+    "policyVersion": "e2e-allow",
+    "cached": false,
+    "durationMs": 252
+  },
+  "stdoutTail": "gateway-ok\n",
+  "stderrTail": "$ echo gateway-ok\ngateway-ok\n",
+  "exitCode": 0,
+  "timedOut": false
+}
+```
+
+Endpoint résolu : `https://opencode.ai/inference/go/systemone/v1/systemone`,
+modèle `jev-1.14`, clé depuis le fichier (`keySource: "file"`).
+
+**Latence réelle : 252 ms** de la décision (hook complet, appel Jev distant
+inclus, champ `durationMs` de l'audit). Une seule mesure, un seul appel.
+
+Aucun 401/429/timeout : le service a répondu `ALLOW` au premier essai.
+`echo gateway-ok` s'est exécuté sans prompt humain, stdout `gateway-ok`,
+audit `ALLOW` présent.
 
 ## Ce qui est prouvé
 
@@ -157,13 +214,19 @@ service Jev réel : elle dépend du réseau et du modèle distant.
    marqueur n'existe pas, le message `Denied by policy` apparaît.
 5. Une ligne JSONL d'audit est écrite par décision, avec décision, raison,
    environnement, policy et `durationMs`.
-6. Le run est reproductible (deux exécutions vertes).
-7. `docker compose run --rm test` reste vert : 150 tests, 150 pass.
+6. Le run est reproductible (deux exécutions vertes du mode doublure).
+7. Avec `--real`, le **vrai service Jev** (`jev-1.14`, endpoint par défaut,
+   clé résolue par le plugin) rend `ALLOW/inspect` → `test` en 252 ms, et la
+   commande s'exécute sans prompt.
+8. `docker compose run --rm test` reste vert : 150 tests, 150 pass.
 
 ## Ce qui n'est pas prouvé
 
-- La latence et le comportement du **vrai** endpoint Jev (réseau, modèle,
-  erreurs HTTP réelles) : le serveur est local et instantané.
+- La latence réelle n'a qu'**une mesure** (252 ms) et un seul type
+  d'opération ; ni la variance, ni les 401/429/timeouts réels ne sont
+  exercés (le contrat d'échec reste couvert par les tests à doublures).
+- La branche `DENY` réelle : elle n'est prouvée qu'avec la doublure et une
+  policy qui refuse ; le vrai classifieur n'a pas eu à refuser.
 - L'inférence d'environnement par contexte (`JEV_ENVIRONMENT=dev` explicite
   court-circuite `src/context/`).
 - Le serveur embarqué OpenChamber 2.4.4 : la preuve utilise le CLI 2.3.2.
