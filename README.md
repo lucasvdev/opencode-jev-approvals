@@ -15,6 +15,12 @@ risk alone decides.
 - Classifier unavailable, timeout, malformed answer, or a failed audit write
   on an `ALLOW` → stays `ask`. The plugin never silently allows an unchecked
   action.
+- Session memory: a script invocation (`bash script.sh push`, `python3
+  probe.py raw …`) approved three times in one session runs without a prompt
+  for the next hour, keyed on session + script path + first argument + named
+  environment values (`ACA_SESSION=prod`). Numeric values like `ACA_TIMEOUT=120`
+  are ignored. `rm`, `docker`, `sh -c` and variable paths like `bash "$SSK"`
+  never match.
 
 ## Install
 
@@ -60,6 +66,7 @@ The classifier answers with four values: `decision`, `intention`, `risk` and
 | `DENY` | `ask` |
 | `SANDBOX` | `ask` |
 | failure, invalid answer, audit write failed | `ask` |
+| remembered script (session memory) | `allow`, reason `session:script` |
 | anything else | the first matching rule, else the file's `default` |
 | no rules file | `high` / `critical` → `ask`, `low` / `medium` → `allow` |
 

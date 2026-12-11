@@ -3,6 +3,7 @@ import { createJevClassifier } from "./classifier/jev-provider.js";
 import { resolveConfig } from "./config.js";
 import { createFileSink } from "./debug.js";
 import { createPermissionHandler } from "./permission.js";
+import { createSessionMemory, startApprovalListener } from "./session-memory.js";
 import { createJevClient } from "./jev.js";
 import { DEFAULT_RULES, loadRules, seedRulesFile } from "./rules.js";
 
@@ -164,6 +165,10 @@ export const createPlugin = (dependencies = {}) => {
         }
       }
 
+      // A script the user approved three times in one session runs freely for
+      // an hour: fewer prompts on repeated tooling, no wider policy.
+      const memory = createSessionMemory({ threshold: 3, ttlMs: 60 * 60 * 1000 });
+
       // The permission event carries no working directory: read it from the
       // session so the classifier can tell a project path from the system one.
       const resolveWorkspace = async (sessionID) => {
@@ -195,6 +200,7 @@ export const createPlugin = (dependencies = {}) => {
         audit,
         resolveWorkspace,
         rules,
+        memory,
         auditPath: config.auditFile,
         modelVersion: config.model,
         debug: config.debug,
@@ -208,6 +214,8 @@ export const createPlugin = (dependencies = {}) => {
         logger.error(`[jev-approvals] permission hook failed: ${message}`);
         return;
       }
+
+      startApprovalListener({ events: ctx.event, memory, logger: pluginLogger });
 
       if (config.debug) {
         pluginLogger.info("[jev-approvals] ready", {

@@ -49,6 +49,8 @@ const requestError = (request) => {
  * - risk high/critical -> ask
  * - anything else -> allow
  *
+ * A request remembered by the session memory skips the classifier.
+ *
  * Invalid input, classifier failure, or an audit write failure -> ask.
  *
  * @param {import("./types.js").OperationRequest} request
@@ -57,19 +59,39 @@ const requestError = (request) => {
  * @param {{ record: (entry: Record<string, unknown>) => Promise<boolean> } | undefined} [options.audit]
  * @param {string} [options.modelVersion]
  * @param {import("./rules.js").RuleSet} [options.rules]
+ * @param {{ allows: (request: unknown) => boolean }} [options.memory]
  * @param {() => number} [options.now]
  * @returns {Promise<Record<string, any>>}
  */
 export const evaluateOperation = async (
   request,
-  { classifier, audit, modelVersion = "unknown", rules = DEFAULT_RULES, now = Date.now } = {},
+  {
+    classifier,
+    audit,
+    modelVersion = "unknown",
+    rules = DEFAULT_RULES,
+    now = Date.now,
+    memory,
+  } = {},
 ) => {
   const startedAt = now();
 
   const invalidRequest = requestError(request);
+  const remembered =
+    !invalidRequest && memory && typeof memory.allows === "function"
+      ? memory.allows(request) === true
+      : false;
   let classification;
   if (invalidRequest) {
     classification = failedClassification(invalidRequest);
+  } else if (remembered) {
+    classification = {
+      valid: true,
+      decision: "ALLOW",
+      intention: "session",
+      risk: "unknown",
+      confidence: 1,
+    };
   } else if (!classifier || typeof classifier.classify !== "function") {
     classification = failedClassification("no_classifier");
   } else {
@@ -85,6 +107,9 @@ export const evaluateOperation = async (
   if (!classification.valid) {
     decision = "ASK";
     reason = `classifier_failure:${classification.reason}`;
+  } else if (remembered) {
+    decision = "ALLOW";
+    reason = "session:script";
   } else if (classification.decision === "DENY") {
     decision = "ASK";
     reason = "classifier:deny";

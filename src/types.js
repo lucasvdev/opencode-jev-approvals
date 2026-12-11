@@ -22,6 +22,7 @@
 /**
  * @typedef {object} PluginContext
  * @property {PermissionApi} [permission]
+ * @property {{ subscribe?: () => AsyncIterable<unknown> }} [event]
  * @property {Record<string, unknown>} [options]
  */
 
